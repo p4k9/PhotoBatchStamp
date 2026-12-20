@@ -1,0 +1,307 @@
+import CoreGraphics
+import Foundation
+
+/// Where the EXIF / caption stamp is composited relative to the image.
+public enum StampPlacement: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    /// Polaroid-style frame with thin top/side margins and a thicker bottom chin holding the stamp.
+    case borderFrame
+    /// Full-bleed image with the stamp optically burned into the bottom-center region.
+    case burnedIn
+}
+
+/// CoreImage optical blend mode used for `.burnedIn` stamps.
+public enum OpticalBlendMode: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    /// `CIScreenBlendMode` — soft photographic highlight burn.
+    case screen
+    /// `CIAdditionCompositing` — luminous additive optical stamp.
+    case addition
+    /// `CIMultiplyCompositing` — dark ink / shadow burn for bright scenes.
+    case multiply
+    /// Automatically selects `.screen` or `.multiply` by sampling local luminance in the bottom-center anchor.
+    case auto
+}
+
+/// Incremental rotation deltas applied before stamping.
+public struct RotationDelta: Codable, Equatable, Hashable, Sendable {
+    /// Number of 90-degree clockwise turns (negative values rotate counter-clockwise).
+    public var quarterTurns: Int
+    /// Fine straightening delta in degrees (positive = clockwise).
+    public var fineDegrees: Double
+
+    public static let zero = RotationDelta(quarterTurns: 0, fineDegrees: 0)
+
+    public init(quarterTurns: Int = 0, fineDegrees: Double = 0) {
+        self.quarterTurns = quarterTurns
+        self.fineDegrees = fineDegrees
+    }
+
+    /// Quarter turns normalized into the range `0..<4`.
+    public var normalizedQuarterTurns: Int {
+        let mod = quarterTurns % 4
+        return mod >= 0 ? mod : mod + 4
+    }
+
+    /// Combined clockwise rotation in degrees.
+    public var totalDegrees: Double {
+        Double(normalizedQuarterTurns) * 90.0 + fineDegrees
+    }
+
+    /// Whether the rotation produces no visual change.
+    public var isIdentity: Bool {
+        normalizedQuarterTurns == 0 && abs(fineDegrees) < 1e-6
+    }
+
+    /// Returns a copy rotated 90 degrees clockwise.
+    public func rotatedClockwise() -> RotationDelta {
+        RotationDelta(quarterTurns: normalizedQuarterTurns + 1, fineDegrees: fineDegrees)
+    }
+
+    /// Returns a copy rotated 90 degrees counter-clockwise.
+    public func rotatedCounterClockwise() -> RotationDelta {
+        RotationDelta(quarterTurns: normalizedQuarterTurns - 1, fineDegrees: fineDegrees)
+    }
+}
+
+/// Basic non-destructive tonal adjustments applied via CoreImage before stamping.
+public struct TonalAdjustments: Codable, Equatable, Hashable, Sendable {
+    /// Exposure adjustment in EV (`CIExposureAdjust`, default `0.0`).
+    public var exposureEV: Double
+    /// Brightness offset (`CIColorControls`, default `0.0`, typical `-0.5...0.5`).
+    public var brightness: Double
+    /// Contrast multiplier (`CIColorControls`, default `1.0`, typical `0.5...1.5`).
+    public var contrast: Double
+    /// Saturation multiplier (`CIColorControls`, default `1.0`, typical `0.0...2.0`).
+    public var saturation: Double
+    /// Color temperature delta in Kelvin (`CITemperatureAndTint`, default `0.0`, positive = warmer).
+    public var temperatureDelta: Double
+    /// Highlight recovery (`CIHighlightShadowAdjust`, default `1.0`, range `0.0...1.0`).
+    public var highlights: Double
+    /// Shadow lift (`CIHighlightShadowAdjust`, default `0.0`, range `-1.0...1.0`).
+    public var shadows: Double
+
+    public static let neutral = TonalAdjustments()
+
+    public init(
+        exposureEV: Double = 0.0,
+        brightness: Double = 0.0,
+        contrast: Double = 1.0,
+        saturation: Double = 1.0,
+        temperatureDelta: Double = 0.0,
+        highlights: Double = 1.0,
+        shadows: Double = 0.0
+    ) {
+        self.exposureEV = exposureEV
+        self.brightness = brightness
+        self.contrast = contrast
+        self.saturation = saturation
+        self.temperatureDelta = temperatureDelta
+        self.highlights = highlights
+        self.shadows = shadows
+    }
+
+    /// True when all tonal adjustments are at their neutral defaults.
+    public var isIdentity: Bool {
+        abs(exposureEV) < 1e-6
+            && abs(brightness) < 1e-6
+            && abs(contrast - 1.0) < 1e-6
+            && abs(saturation - 1.0) < 1e-6
+            && abs(temperatureDelta) < 1e-6
+            && abs(highlights - 1.0) < 1e-6
+            && abs(shadows) < 1e-6
+    }
+}
+
+/// Geometry and color parameters for `.borderFrame` Polaroid-style framing.
+public struct BorderFrameOptions: Codable, Equatable, Hashable, Sendable {
+    /// Left and right margin ratio relative to the photo's shorter edge.
+    public var sideBorderRatio: CGFloat
+    /// Top margin ratio relative to the photo's shorter edge.
+    public var topBorderRatio: CGFloat
+    /// Bottom chin height ratio relative to the photo's shorter edge (thicker than sides).
+    public var bottomBorderRatio: CGFloat
+    /// Border fill color as hex (`#RRGGBB` or `#RRGGBBAA`).
+    public var borderColorHex: String
+    /// Vertical bias inside the chin (`0.0` = centered, positive moves slightly higher toward photo).
+    public var anchorVerticalBias: CGFloat
+
+    public init(
+        sideBorderRatio: CGFloat = 0.028,
+        topBorderRatio: CGFloat = 0.028,
+        bottomBorderRatio: CGFloat = 0.125,
+        borderColorHex: String = "#FFFFFF",
+        anchorVerticalBias: CGFloat = 0.0
+    ) {
+        self.sideBorderRatio = sideBorderRatio
+        self.topBorderRatio = topBorderRatio
+        self.bottomBorderRatio = bottomBorderRatio
+        self.borderColorHex = borderColorHex
+        self.anchorVerticalBias = anchorVerticalBias
+    }
+}
+
+/// Optical compositing parameters for full-bleed `.burnedIn` stamps.
+public struct BurnedInOptions: Codable, Equatable, Hashable, Sendable {
+    /// Optical blend mode (`.screen`, `.addition`, `.multiply`, or `.auto`).
+    public var blendMode: OpticalBlendMode
+    /// Master stamp opacity (`0.0...1.0`).
+    public var opacity: CGFloat
+    /// Distance from bottom edge to the bottom of the stamp block as a ratio of the shorter edge.
+    public var bottomInsetRatio: CGFloat
+    /// Subtle optical glow blur radius as a ratio of the shorter edge (`0` disables glow).
+    public var glowRadiusRatio: CGFloat
+    /// Opacity of the blurred glow halo (`0.0...1.0`).
+    public var glowOpacity: CGFloat
+    /// Rec. 709 luminance threshold (`0.0...1.0`) used by `.auto` to switch from light burn to `.multiply`.
+    public var autoLuminanceThreshold: Double
+
+    public init(
+        blendMode: OpticalBlendMode = .auto,
+        opacity: CGFloat = 0.88,
+        bottomInsetRatio: CGFloat = 0.042,
+        glowRadiusRatio: CGFloat = 0.006,
+        glowOpacity: CGFloat = 0.35,
+        autoLuminanceThreshold: Double = 0.55
+    ) {
+        self.blendMode = blendMode
+        self.opacity = opacity
+        self.bottomInsetRatio = bottomInsetRatio
+        self.glowRadiusRatio = glowRadiusRatio
+        self.glowOpacity = glowOpacity
+        self.autoLuminanceThreshold = autoLuminanceThreshold
+    }
+}
+
+/// Complete batch editing and EXIF stamping preset.
+public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
+    /// Rotation deltas applied to the source image.
+    public var rotation: RotationDelta
+    /// Optional normalized crop rectangle applied after rotation and before stamping.
+    public var crop: NormalizedCropRect?
+    /// Basic tonal adjustments applied to the source image.
+    public var tonalAdjustments: TonalAdjustments
+    /// Film-stock inspired color grading style filter.
+    public var filmFilter: FilmStyleFilter
+    /// Blending strength for `filmFilter` (`0.0...1.0`).
+    public var filmFilterIntensity: Double
+
+    // MARK: - Typography & EXIF Styling
+    /// PostScript or family font name (falls back safely to system font when unavailable).
+    public var fontName: String
+    /// Font size as a ratio of the photo's shorter edge.
+    public var fontSizeRatio: CGFloat
+    /// Spacing between EXIF items expressed as a multiplier of the computed font size.
+    public var exifItemSpacing: CGFloat
+    /// Renders `iso 3200` when `true`, or `ISO 3200` when `false`.
+    public var lowercaseISO: Bool
+    /// Appends `s` to shutter speed (`1/400s`) when `true`, or omits it (`1/400`) when `false`.
+    public var showShutterUnit: Bool
+    /// Stamp text color in hex (`#RRGGBB` or `#RRGGBBAA`).
+    public var textColorHex: String
+
+    // MARK: - Caption, Date & Placement
+    /// Optional caption displayed on the left of the single bottom stamp line.
+    public var captionText: String?
+    /// When `true`, renders the EXIF capture date in the center between caption and photo data.
+    public var showCaptureDate: Bool
+    /// Display format used when `showCaptureDate` is enabled.
+    public var dateFormatStyle: StampDateFormat
+    /// Placement strategy: Polaroid-style `.borderFrame` or full-bleed `.burnedIn`.
+    public var placement: StampPlacement
+    /// Options applied when `placement == .borderFrame`.
+    public var borderFrame: BorderFrameOptions
+    /// Options applied when `placement == .burnedIn`.
+    public var burnedIn: BurnedInOptions
+
+    public init(
+        rotation: RotationDelta = .zero,
+        crop: NormalizedCropRect? = nil,
+        tonalAdjustments: TonalAdjustments = .neutral,
+        filmFilter: FilmStyleFilter = .none,
+        filmFilterIntensity: Double = 1.0,
+        fontName: String = "Menlo-Regular",
+        fontSizeRatio: CGFloat = 0.030,
+        exifItemSpacing: CGFloat = 1.8,
+        lowercaseISO: Bool = false,
+        showShutterUnit: Bool = false,
+        textColorHex: String = "#000000",
+        captionText: String? = nil,
+        showCaptureDate: Bool = false,
+        dateFormatStyle: StampDateFormat = .isoDate,
+        placement: StampPlacement = .borderFrame,
+        borderFrame: BorderFrameOptions = BorderFrameOptions(),
+        burnedIn: BurnedInOptions = BurnedInOptions()
+    ) {
+        self.rotation = rotation
+        self.crop = crop
+        self.tonalAdjustments = tonalAdjustments
+        self.filmFilter = filmFilter
+        self.filmFilterIntensity = filmFilterIntensity
+        self.fontName = fontName
+        self.fontSizeRatio = fontSizeRatio
+        self.exifItemSpacing = exifItemSpacing
+        self.lowercaseISO = lowercaseISO
+        self.showShutterUnit = showShutterUnit
+        self.textColorHex = textColorHex
+        self.captionText = captionText
+        self.showCaptureDate = showCaptureDate
+        self.dateFormatStyle = dateFormatStyle
+        self.placement = placement
+        self.borderFrame = borderFrame
+        self.burnedIn = burnedIn
+    }
+
+    /// Classic Polaroid-style preset with thin sides, thicker chin, Menlo-Regular, uppercase ISO, and black ink text.
+    public static let polaroidClassic = BatchEditPreset(
+        rotation: .zero,
+        crop: nil,
+        tonalAdjustments: .neutral,
+        filmFilter: .none,
+        filmFilterIntensity: 1.0,
+        fontName: "Menlo-Regular",
+        fontSizeRatio: 0.030,
+        exifItemSpacing: 1.8,
+        lowercaseISO: false,
+        showShutterUnit: false,
+        textColorHex: "#000000",
+        captionText: nil,
+        showCaptureDate: false,
+        dateFormatStyle: .isoDate,
+        placement: .borderFrame,
+        borderFrame: BorderFrameOptions(
+            sideBorderRatio: 0.028,
+            topBorderRatio: 0.028,
+            bottomBorderRatio: 0.125,
+            borderColorHex: "#FFFFFF",
+            anchorVerticalBias: 0.0
+        ),
+        burnedIn: BurnedInOptions()
+    )
+
+    /// Full-bleed optical burned-in preset with Menlo-Regular, uppercase ISO, automatic luminance-aware blend mode, and subtle glow.
+    public static let burnedInOptical = BatchEditPreset(
+        rotation: .zero,
+        crop: nil,
+        tonalAdjustments: .neutral,
+        filmFilter: .none,
+        filmFilterIntensity: 1.0,
+        fontName: "Menlo-Regular",
+        fontSizeRatio: 0.028,
+        exifItemSpacing: 1.6,
+        lowercaseISO: false,
+        showShutterUnit: true,
+        textColorHex: "#FFF4E0",
+        captionText: nil,
+        showCaptureDate: false,
+        dateFormatStyle: .isoDate,
+        placement: .burnedIn,
+        borderFrame: BorderFrameOptions(),
+        burnedIn: BurnedInOptions(
+            blendMode: .auto,
+            opacity: 0.88,
+            bottomInsetRatio: 0.042,
+            glowRadiusRatio: 0.006,
+            glowOpacity: 0.38,
+            autoLuminanceThreshold: 0.55
+        )
+    )
+}

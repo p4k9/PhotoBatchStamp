@@ -1,0 +1,148 @@
+import XCTest
+@testable import PhotoBatchCore
+
+final class BatchEditPresetTests: XCTestCase {
+    func testCodableRoundTripPreservesAllProperties() throws {
+        let original = BatchEditPreset(
+            rotation: RotationDelta(quarterTurns: 1, fineDegrees: -2.5),
+            crop: NormalizedCropRect(x: 0.1, y: 0.15, width: 0.7, height: 0.65),
+            tonalAdjustments: TonalAdjustments(
+                exposureEV: 0.45,
+                brightness: 0.05,
+                contrast: 1.15,
+                saturation: 0.9,
+                temperatureDelta: 350,
+                highlights: 0.85,
+                shadows: 0.2
+            ),
+            filmFilter: .portra400,
+            filmFilterIntensity: 0.75,
+            fontName: "Menlo-Bold",
+            fontSizeRatio: 0.04,
+            exifItemSpacing: 1.8,
+            lowercaseISO: false,
+            showShutterUnit: true,
+            textColorHex: "#F0E6D2CC",
+            captionText: "Saigon Morning",
+            showCaptureDate: true,
+            dateFormatStyle: .mediumText,
+            placement: .burnedIn,
+            borderFrame: BorderFrameOptions(
+                sideBorderRatio: 0.03,
+                topBorderRatio: 0.03,
+                bottomBorderRatio: 0.14,
+                borderColorHex: "#FAF8F5",
+                anchorVerticalBias: 0.05
+            ),
+            burnedIn: BurnedInOptions(
+                blendMode: .addition,
+                opacity: 0.82,
+                bottomInsetRatio: 0.05,
+                glowRadiusRatio: 0.008,
+                glowOpacity: 0.4,
+                autoLuminanceThreshold: 0.6
+            )
+        )
+
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(BatchEditPreset.self, from: data)
+        XCTAssertEqual(decoded, original)
+    }
+
+    func testRotationDeltaNormalization() {
+        XCTAssertEqual(RotationDelta(quarterTurns: 0).normalizedQuarterTurns, 0)
+        XCTAssertEqual(RotationDelta(quarterTurns: 4).normalizedQuarterTurns, 0)
+        XCTAssertEqual(RotationDelta(quarterTurns: -1).normalizedQuarterTurns, 3)
+        XCTAssertEqual(RotationDelta(quarterTurns: -5).normalizedQuarterTurns, 3)
+        XCTAssertEqual(RotationDelta(quarterTurns: 6).normalizedQuarterTurns, 2)
+
+        XCTAssertTrue(RotationDelta(quarterTurns: 4, fineDegrees: 0).isIdentity)
+        XCTAssertFalse(RotationDelta(quarterTurns: 0, fineDegrees: 1.2).isIdentity)
+
+        let turned = RotationDelta.zero.rotatedClockwise().rotatedClockwise()
+        XCTAssertEqual(turned.normalizedQuarterTurns, 2)
+        XCTAssertEqual(turned.rotatedCounterClockwise().normalizedQuarterTurns, 1)
+    }
+
+    func testTonalAdjustmentsIdentity() {
+        XCTAssertTrue(TonalAdjustments.neutral.isIdentity)
+        XCTAssertFalse(TonalAdjustments(exposureEV: 0.1).isIdentity)
+        XCTAssertFalse(TonalAdjustments(contrast: 1.05).isIdentity)
+        XCTAssertFalse(TonalAdjustments(saturation: 0.95).isIdentity)
+        XCTAssertFalse(TonalAdjustments(temperatureDelta: -200).isIdentity)
+        XCTAssertFalse(TonalAdjustments(highlights: 0.8).isIdentity)
+        XCTAssertFalse(TonalAdjustments(shadows: 0.1).isIdentity)
+    }
+
+    func testColorHexParserValidAndFallback() {
+        let six = ColorHexParser.parse("#FF8000")
+        XCTAssertNotNil(six)
+        XCTAssertEqual(Double(six!.red), 1.0, accuracy: 0.01)
+        XCTAssertEqual(Double(six!.green), 128.0 / 255.0, accuracy: 0.01)
+        XCTAssertEqual(Double(six!.blue), 0.0, accuracy: 0.01)
+        XCTAssertEqual(Double(six!.alpha), 1.0, accuracy: 0.01)
+
+        let eight = ColorHexParser.parse("00FF0080")
+        XCTAssertNotNil(eight)
+        XCTAssertEqual(Double(eight!.green), 1.0, accuracy: 0.01)
+        XCTAssertEqual(Double(eight!.alpha), 128.0 / 255.0, accuracy: 0.01)
+
+        let three = ColorHexParser.parse("#0F0")
+        XCTAssertNotNil(three)
+        XCTAssertEqual(Double(three!.green), 1.0, accuracy: 0.01)
+
+        XCTAssertNil(ColorHexParser.parse("not-a-color"))
+        XCTAssertEqual(ColorHexParser.parse("invalid", fallback: .charcoal), .charcoal)
+    }
+
+    func testBuiltInPresetsHaveExpectedModesAndMenloDefaultFont() {
+        XCTAssertEqual(BatchEditPreset().fontName, "Menlo-Regular")
+        XCTAssertEqual(BatchEditPreset().textColorHex, "#000000")
+        XCTAssertFalse(BatchEditPreset().lowercaseISO)
+
+        XCTAssertEqual(BatchEditPreset.polaroidClassic.fontName, "Menlo-Regular")
+        XCTAssertEqual(BatchEditPreset.polaroidClassic.textColorHex, "#000000")
+        XCTAssertFalse(BatchEditPreset.polaroidClassic.lowercaseISO)
+        XCTAssertEqual(BatchEditPreset.polaroidClassic.filmFilter, .none)
+
+        XCTAssertEqual(BatchEditPreset.burnedInOptical.fontName, "Menlo-Regular")
+        XCTAssertFalse(BatchEditPreset.burnedInOptical.lowercaseISO)
+        XCTAssertEqual(BatchEditPreset.burnedInOptical.filmFilter, .none)
+
+        XCTAssertEqual(BatchEditPreset.polaroidClassic.placement, .borderFrame)
+        XCTAssertFalse(BatchEditPreset.polaroidClassic.showShutterUnit)
+        XCTAssertFalse(BatchEditPreset.polaroidClassic.showCaptureDate)
+        XCTAssertGreaterThan(
+            BatchEditPreset.polaroidClassic.borderFrame.bottomBorderRatio,
+            BatchEditPreset.polaroidClassic.borderFrame.sideBorderRatio
+        )
+
+        XCTAssertEqual(BatchEditPreset.burnedInOptical.placement, .burnedIn)
+        XCTAssertEqual(BatchEditPreset.burnedInOptical.burnedIn.blendMode, .auto)
+        XCTAssertGreaterThan(BatchEditPreset.burnedInOptical.burnedIn.glowOpacity, 0)
+    }
+
+    func testNormalizedCropRectClampingAndCoordinateConversion() {
+        XCTAssertTrue(NormalizedCropRect.full.isFullImage)
+        let crop = NormalizedCropRect(x: 0.1, y: 0.2, width: 0.5, height: 0.5)
+        XCTAssertFalse(crop.isFullImage)
+
+        // Top-left (0.1, 0.2, 0.5, 0.5) on 600x400 -> bottom-left y = (1 - 0.7) * 400 = 120
+        let px = crop.pixelRectBottomLeft(for: CGSize(width: 600, height: 400))
+        XCTAssertEqual(px, CGRect(x: 60, y: 120, width: 300, height: 200))
+
+        // Round-trip from bottom-left normalized rect
+        let roundTripped = NormalizedCropRect.fromBottomLeftNormalized(CGRect(x: 0.1, y: 0.3, width: 0.5, height: 0.5))
+        XCTAssertEqual(roundTripped.x, 0.1, accuracy: 0.0001)
+        XCTAssertEqual(roundTripped.y, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(roundTripped.width, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(roundTripped.height, 0.5, accuracy: 0.0001)
+
+        // Clamping out-of-bounds coordinates
+        let clamped = NormalizedCropRect(x: -0.5, y: 0.9, width: 2.0, height: 0.5).clamped()
+        XCTAssertEqual(clamped.x, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(clamped.width, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(clamped.y, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(clamped.height, 0.5, accuracy: 0.0001)
+    }
+}

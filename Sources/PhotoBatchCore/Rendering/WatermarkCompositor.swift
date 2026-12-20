@@ -1,0 +1,429 @@
+import CoreGraphics
+import CoreImage
+import Foundation
+
+/// Errors thrown during image loading or rendering.
+public enum WatermarkCompositorError: Error, LocalizedError, Equatable, Sendable {
+    case unreadableImage(URL)
+    case renderFailed
+
+    public var errorDescription: String? {
+        switch self {
+        case .unreadableImage(let url):
+            return "Unable to load image at \(url.path)."
+        case .renderFailed:
+            return "Failed to render composited image into a CGImage."
+        }
+    }
+}
+
+/// Output bundle returned by `WatermarkCompositor.composite`.
+public struct CompositeResult {
+    /// Final composited `CIImage` with extent `(0, 0, canvasSize.width, canvasSize.height)`.
+    public let image: CIImage
+    /// Shared bottom-center anchor geometry used during compositing.
+    public let geometry: StampAnchorGeometry
+    /// Effective optical blend mode for `.burnedIn` (`nil` for `.borderFrame`).
+    public let resolvedBlendMode: OpticalBlendMode?
+    /// Formatted EXIF items rendered in the stamp.
+    public let renderedExifItems: [String]
+    /// Trimmed caption rendered on the left of the stamp line, if any.
+    public let renderedCaption: String?
+    /// Formatted EXIF capture date rendered in the center of the stamp line, if any.
+    public let renderedDate: String?
+    /// Exact pixel bounding rect where the stamp text was drawn, or `nil` if no stamp content existed.
+    public let stampDrawnRect: CGRect?
+    /// Exact pixel bounding rect of the caption slot, if drawn.
+    public let captionDrawnRect: CGRect?
+    /// Exact pixel bounding rect of the EXIF date slot, if drawn.
+    public let dateDrawnRect: CGRect?
+    /// Exact pixel bounding rect of the EXIF photo data slot, if drawn.
+    public let exifDrawnRect: CGRect?
+}
+
+/// Composites Polaroid-style `.borderFrame` and full-bleed `.burnedIn` optical EXIF/caption stamps
+/// using a single shared bottom-center anchor.
+public final class WatermarkCompositor: @unchecked Sendable {
+    private let ciContext: CIContext
+    private let formatter: ExifFormatter
+    private let textRenderer: StampTextRenderer
+    private let adjustmentPipeline: ImageAdjustmentPipeline
+    private let exifReader: ExifReader
+
+    public init(
+        ciContext: CIContext = CIContext(options: [
+            .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any,
+            .outputColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any
+        ]),
+        formatter: ExifFormatter = ExifFormatter(),
+        textRenderer: StampTextRenderer = StampTextRenderer(),
+        adjustmentPipeline: ImageAdjustmentPipeline = ImageAdjustmentPipeline(),
+        exifReader: ExifReader = ExifReader()
+    ) {
+        self.ciContext = ciContext
+        self.formatter = formatter
+        self.textRenderer = textRenderer
+        self.adjustmentPipeline = adjustmentPipeline
+        self.exifReader = exifReader
+    }
+
+    // MARK: - Public Compositing API
+
+    /// Applies preset rotation/crop/tonal adjustments and composites the stamp onto `image`.
+    public func composite(
+        image: CIImage,
+        metadata: ExifMetadata,
+        preset: BatchEditPreset
+    ) -> CompositeResult {
+        let adjustedImage = adjustmentPipeline.apply(
+            to: image,
+            rotation: preset.rotation,
+            crop: preset.crop,
+            tonalAdjustments: preset.tonalAdjustments,
+            filmFilter: preset.filmFilter,
+            filmFilterIntensity: preset.filmFilterIntensity
+        )
+
+        let exifItems = formatter.items(from: metadata, preset: preset)
+        let caption = formatter.normalizedCaption(preset.captionText)
+        let dateText = formatter.formattedDate(from: metadata, preset: preset)
+
+        // Caption, EXIF date, and EXIF photo data all share one single horizontal line.
+        let geometry = StampAnchorGeometry.calculate(
+            for: adjustedImage.extent.size,
+            preset: preset,
+            estimatedLineCount: 1
+        )
+
+        switch preset.placement {
+        case .borderFrame:
+            return compositeBorderFrame(
+                adjustedImage: adjustedImage,
+                geometry: geometry,
+                exifItems: exifItems,
+                caption: caption,
+                dateText: dateText,
+                preset: preset
+            )
+
+        case .burnedIn:
+            return compositeBurnedIn(
+                adjustedImage: adjustedImage,
+                geometry: geometry,
+                exifItems: exifItems,
+                caption: caption,
+                dateText: dateText,
+                preset: preset
+            )
+        }
+    }
+
+    /// Renders a `CIImage` + EXIF metadata + preset directly to a `CGImage`.
+    public func renderCGImage(
+        from image: CIImage,
+        metadata: ExifMetadata,
+        preset: BatchEditPreset
+    ) throws -> CGImage {
+        let result = composite(image: image, metadata: metadata, preset: preset)
+        let bounds = CGRect(origin: .zero, size: result.geometry.canvasSize)
+        guard let cgImage = ciContext.createCGImage(result.image, from: bounds) else {
+            throw WatermarkCompositorError.renderFailed
+        }
+        return cgImage
+    }
+
+    /// Renders a `CGImage` + EXIF metadata + preset directly to a `CGImage`.
+    public func renderCGImage(
+        from cgImage: CGImage,
+        metadata: ExifMetadata,
+        preset: BatchEditPreset
+    ) throws -> CGImage {
+        try renderCGImage(from: CIImage(cgImage: cgImage), metadata: metadata, preset: preset)
+    }
+
+    /// Convenience end-to-end helper: reads EXIF via `ImageIO`, loads oriented image, composites, and renders `CGImage`.
+    public func processImage(at url: URL, preset: BatchEditPreset) throws -> CGImage {
+        guard let ciImage = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) else {
+            throw WatermarkCompositorError.unreadableImage(url)
+        }
+        let metadata = exifReader.read(from: url)
+        return try renderCGImage(from: ciImage, metadata: metadata, preset: preset)
+    }
+
+    // MARK: - Luminance & Auto Optical Blend Mode
+
+    /// Computes average Rec. 709 luminance (`0.0...1.0`) of `image` inside `region` using `CIAreaAverage`.
+    public func averageLuminance(of image: CIImage, in region: CGRect) -> Double {
+        let clampedRegion = region.intersection(image.extent)
+        guard !clampedRegion.isEmpty,
+              let filter = CIFilter(name: "CIAreaAverage") else {
+            return 0.5
+        }
+
+        filter.setValue(image, forKey: kCIInputImageKey)
+        filter.setValue(CIVector(cgRect: clampedRegion), forKey: kCIInputExtentKey)
+        guard let outputImage = filter.outputImage else {
+            return 0.5
+        }
+
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        ciContext.render(
+            outputImage,
+            toBitmap: &pixel,
+            rowBytes: 4,
+            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+            format: .RGBA8,
+            colorSpace: colorSpace
+        )
+
+        let r = Double(pixel[0]) / 255.0
+        let g = Double(pixel[1]) / 255.0
+        let b = Double(pixel[2]) / 255.0
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    /// Resolves `.auto` to `.screen` (dark regions) or `.multiply` (bright regions) based on local anchor luminance.
+    public func resolveBlendMode(
+        for image: CIImage,
+        anchorBandRect: CGRect,
+        options: BurnedInOptions
+    ) -> OpticalBlendMode {
+        guard options.blendMode == .auto else {
+            return options.blendMode
+        }
+        let luminance = averageLuminance(of: image, in: anchorBandRect)
+        return luminance >= options.autoLuminanceThreshold ? .multiply : .screen
+    }
+
+    // MARK: - Placement Pipelines
+
+    private func compositeBorderFrame(
+        adjustedImage: CIImage,
+        geometry: StampAnchorGeometry,
+        exifItems: [String],
+        caption: String?,
+        dateText: String?,
+        preset: BatchEditPreset
+    ) -> CompositeResult {
+        let canvasRect = CGRect(origin: .zero, size: geometry.canvasSize)
+        let borderColor = ColorHexParser.parse(preset.borderFrame.borderColorHex, fallback: .white)
+        let background = CIImage(color: borderColor.ciColor).cropped(to: canvasRect)
+
+        let positionedPhoto = adjustedImage.transformed(
+            by: CGAffineTransform(
+                translationX: geometry.imageRect.origin.x,
+                y: geometry.imageRect.origin.y
+            )
+        )
+
+        var composed = positionedPhoto.composited(over: background).cropped(to: canvasRect)
+
+        let textColor = ColorHexParser.parse(preset.textColorHex, fallback: .charcoal)
+        var drawnRect: CGRect?
+        var captionRect: CGRect?
+        var dateRect: CGRect?
+        var exifRect: CGRect?
+
+        if let stamp = textRenderer.renderStampLayer(
+            exifItems: exifItems,
+            caption: caption,
+            dateText: dateText,
+            geometry: geometry,
+            fontName: preset.fontName,
+            textColor: textColor
+        ) {
+            composed = stamp.stampImage.composited(over: composed).cropped(to: canvasRect)
+            drawnRect = stamp.drawnRect
+            captionRect = stamp.captionRect
+            dateRect = stamp.dateRect
+            exifRect = stamp.exifRect
+        }
+
+        return CompositeResult(
+            image: composed,
+            geometry: geometry,
+            resolvedBlendMode: nil,
+            renderedExifItems: exifItems,
+            renderedCaption: caption,
+            renderedDate: dateText,
+            stampDrawnRect: drawnRect,
+            captionDrawnRect: captionRect,
+            dateDrawnRect: dateRect,
+            exifDrawnRect: exifRect
+        )
+    }
+
+    private func compositeBurnedIn(
+        adjustedImage: CIImage,
+        geometry: StampAnchorGeometry,
+        exifItems: [String],
+        caption: String?,
+        dateText: String?,
+        preset: BatchEditPreset
+    ) -> CompositeResult {
+        let canvasRect = CGRect(origin: .zero, size: geometry.canvasSize)
+        let options = preset.burnedIn
+        let resolvedMode = resolveBlendMode(
+            for: adjustedImage,
+            anchorBandRect: geometry.anchorBandRect,
+            options: options
+        )
+
+        let configuredColor = ColorHexParser.parse(preset.textColorHex, fallback: .white)
+        let effectiveColor = effectiveBurnedInColor(
+            configuredColor: configuredColor,
+            requestedMode: options.blendMode,
+            resolvedMode: resolvedMode
+        )
+
+        guard let stamp = textRenderer.renderStampLayer(
+            exifItems: exifItems,
+            caption: caption,
+            dateText: dateText,
+            geometry: geometry,
+            fontName: preset.fontName,
+            textColor: effectiveColor
+        ) else {
+            return CompositeResult(
+                image: adjustedImage.cropped(to: canvasRect),
+                geometry: geometry,
+                resolvedBlendMode: resolvedMode,
+                renderedExifItems: exifItems,
+                renderedCaption: caption,
+                renderedDate: dateText,
+                stampDrawnRect: nil,
+                captionDrawnRect: nil,
+                dateDrawnRect: nil,
+                exifDrawnRect: nil
+            )
+        }
+
+        let masterOpacity = max(0, min(1, options.opacity))
+        let sharpLayer = scaleAlpha(of: stamp.stampImage, by: masterOpacity)
+
+        let referenceEdge = min(geometry.canvasSize.width, geometry.canvasSize.height)
+        let glowRadius = referenceEdge * max(0, options.glowRadiusRatio)
+        let glowOpacity = max(0, min(1, options.glowOpacity)) * masterOpacity
+
+        let opticalStampLayer: CIImage
+        if glowRadius >= 0.5, glowOpacity > 1e-4 {
+            let glowLayer = makeGlowLayer(
+                from: stamp.stampImage,
+                radius: glowRadius,
+                opacity: glowOpacity,
+                canvasRect: canvasRect
+            )
+            opticalStampLayer = sharpLayer.composited(over: glowLayer).cropped(to: canvasRect)
+        } else {
+            opticalStampLayer = sharpLayer.cropped(to: canvasRect)
+        }
+
+        let blended = applyOpticalBlend(
+            mode: resolvedMode,
+            foreground: opticalStampLayer,
+            background: adjustedImage,
+            canvasRect: canvasRect
+        ).cropped(to: canvasRect)
+
+        return CompositeResult(
+            image: blended,
+            geometry: geometry,
+            resolvedBlendMode: resolvedMode,
+            renderedExifItems: exifItems,
+            renderedCaption: caption,
+            renderedDate: dateText,
+            stampDrawnRect: stamp.drawnRect,
+            captionDrawnRect: stamp.captionRect,
+            dateDrawnRect: stamp.dateRect,
+            exifDrawnRect: stamp.exifRect
+        )
+    }
+
+    // MARK: - CoreImage Optical Helpers
+
+    private func effectiveBurnedInColor(
+        configuredColor: RGBAColor,
+        requestedMode: OpticalBlendMode,
+        resolvedMode: OpticalBlendMode
+    ) -> RGBAColor {
+        // Honor exact user color whenever an explicit blend mode is selected.
+        guard requestedMode == .auto else {
+            return configuredColor
+        }
+        // In .auto mode, guarantee ink polarity matches the resolved optical blend mode.
+        switch resolvedMode {
+        case .multiply:
+            return configuredColor.relativeLuminance > 0.5
+                ? RGBAColor(red: 0.12, green: 0.12, blue: 0.12, alpha: configuredColor.alpha)
+                : configuredColor
+        case .screen, .addition, .auto:
+            return configuredColor.relativeLuminance < 0.5
+                ? RGBAColor(red: 0.96, green: 0.95, blue: 0.92, alpha: configuredColor.alpha)
+                : configuredColor
+        }
+    }
+
+    private func makeGlowLayer(
+        from stampLayer: CIImage,
+        radius: CGFloat,
+        opacity: CGFloat,
+        canvasRect: CGRect
+    ) -> CIImage {
+        let blurred: CIImage
+        if let blur = CIFilter(name: "CIGaussianBlur") {
+            blur.setValue(stampLayer, forKey: kCIInputImageKey)
+            blur.setValue(radius, forKey: kCIInputRadiusKey)
+            blurred = (blur.outputImage ?? stampLayer).cropped(to: canvasRect)
+        } else {
+            blurred = stampLayer
+        }
+        return scaleAlpha(of: blurred, by: opacity).cropped(to: canvasRect)
+    }
+
+    private func scaleAlpha(of image: CIImage, by factor: CGFloat) -> CIImage {
+        guard abs(factor - 1.0) > 1e-4,
+              let matrix = CIFilter(name: "CIColorMatrix") else {
+            return image
+        }
+        matrix.setValue(image, forKey: kCIInputImageKey)
+        matrix.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        matrix.setValue(CIVector(x: 0, y: 1, z: 0, w: 0), forKey: "inputGVector")
+        matrix.setValue(CIVector(x: 0, y: 0, z: 1, w: 0), forKey: "inputBVector")
+        matrix.setValue(CIVector(x: 0, y: 0, z: 0, w: factor), forKey: "inputAVector")
+        return matrix.outputImage ?? image
+    }
+
+    private func applyOpticalBlend(
+        mode: OpticalBlendMode,
+        foreground: CIImage,
+        background: CIImage,
+        canvasRect: CGRect
+    ) -> CIImage {
+        let filterName: String
+        let preparedForeground: CIImage
+
+        switch mode {
+        case .screen, .auto:
+            filterName = "CIScreenBlendMode"
+            preparedForeground = foreground
+        case .addition:
+            filterName = "CIAdditionCompositing"
+            preparedForeground = foreground
+        case .multiply:
+            filterName = "CIMultiplyCompositing"
+            // CIMultiplyCompositing multiplies channels directly (S * D), so transparent
+            // foreground pixels (0,0,0,0) must be composited over opaque white (1,1,1,1)
+            // to leave non-stamp background pixels untouched.
+            let whiteCanvas = CIImage(color: CIColor.white).cropped(to: canvasRect)
+            preparedForeground = foreground.composited(over: whiteCanvas).cropped(to: canvasRect)
+        }
+
+        guard let filter = CIFilter(name: filterName) else {
+            return preparedForeground.composited(over: background)
+        }
+        filter.setValue(preparedForeground, forKey: kCIInputImageKey)
+        filter.setValue(background, forKey: kCIInputBackgroundImageKey)
+        return filter.outputImage ?? preparedForeground.composited(over: background)
+    }
+}

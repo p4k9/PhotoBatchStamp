@@ -1,0 +1,33 @@
+import Foundation
+
+/// Exposure and capture metadata extracted from an image's EXIF payload.
+public struct ExifMetadata: Codable, Equatable, Hashable, Sendable {
+    /// Photographic ISO speed rating (e.g. `3200`).
+    public var iso: Int?
+    /// Lens f-number / aperture value (e.g. `2.8`, `9.0`).
+    public var aperture: Double?
+    /// Shutter exposure time in seconds (e.g. `0.0025` for `1/400`, or `2.0` for `2s`).
+    public var shutterSpeed: Double?
+    /// Capture date parsed from EXIF `DateTimeOriginal` (with fallbacks to `DateTimeDigitized` / TIFF `DateTime`).
+    /// Stored preserving the camera's recorded calendar date/time in UTC to avoid timezone day-shift.
+    public var captureDate: Date?
+
+    public static let empty = ExifMetadata(iso: nil, aperture: nil, shutterSpeed: nil, captureDate: nil)
+
+    public init(
+        iso: Int? = nil,
+        aperture: Double? = nil,
+        shutterSpeed: Double? = nil,
+        captureDate: Date? = nil
+    ) {
+        self.iso = iso
+        self.aperture = aperture
+        self.shutterSpeed = shutterSpeed
+        self.captureDate = captureDate
+    }
+
+    /// True when none of ISO, aperture, shutter speed, or capture date are available.
+    public var isEmpty: Bool {
+        iso == nil && aperture == nil && shutterSpeed == nil && captureDate == nil
+    }
+}
