@@ -149,12 +149,27 @@ struct CropOverlayView: View {
                     let imgAspect = Double(image.size.width / image.size.height)
                     // Desired normalized width/height ratio = targetRatio / imgAspect
                     let normRatio = targetRatio / imgAspect
-                    let candidateH = newW / normRatio
-                    if candidateH <= 1.0 {
-                        newH = max(minSize, candidateH)
+
+                    // Drive sizing from whichever drag axis moved further so both horizontal
+                    // and vertical corner drags respond smoothly.
+                    if abs(dx) >= abs(dy) {
+                        let candidateH = newW / normRatio
+                        if candidateH <= 1.0 {
+                            newH = max(minSize, candidateH)
+                            newW = min(1.0, newH * normRatio)
+                        } else {
+                            newH = 1.0
+                            newW = min(1.0, newH * normRatio)
+                        }
                     } else {
-                        newH = 1.0
-                        newW = min(1.0, newH * normRatio)
+                        let candidateW = newH * normRatio
+                        if candidateW <= 1.0 {
+                            newW = max(minSize, candidateW)
+                            newH = min(1.0, newW / normRatio)
+                        } else {
+                            newW = 1.0
+                            newH = min(1.0, newW / normRatio)
+                        }
                     }
 
                     // Anchor the opposite corner so resizing feels natural.

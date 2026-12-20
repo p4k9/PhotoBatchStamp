@@ -78,10 +78,11 @@ public struct StampAnchorGeometry: Equatable, Sendable {
             let bias = max(-0.35, min(0.35, preset.borderFrame.anchorVerticalBias))
             let anchorX = canvasSize.width / 2.0
             let anchorY = bottomBorder * (0.5 + bias)
-            let maxStampWidth = max(1, canvasSize.width - max(sideBorder * 2.0, referenceEdge * 0.06))
+            let horizontalInset = sideBorder >= 4 ? sideBorder : max(8, (referenceEdge * 0.03).rounded())
+            let maxStampWidth = max(1, canvasSize.width - horizontalInset * 2.0)
             let bandHeight = max(1, bottomBorder)
             let anchorBandRect = CGRect(
-                x: (canvasSize.width - maxStampWidth) / 2.0,
+                x: horizontalInset,
                 y: 0,
                 width: maxStampWidth,
                 height: bandHeight

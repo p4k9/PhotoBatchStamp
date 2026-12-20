@@ -236,6 +236,23 @@ struct InspectorView: View {
                     .font(.caption.monospaced())
                     .frame(width: 82)
             }
+
+            if viewModel.shouldWarnDarkInkOnLightBlend {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.caption2)
+                    Text("Dark ink is faint in \(viewModel.preset.burnedIn.blendMode.rawValue.capitalized) mode.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Light Ink") {
+                        viewModel.preset.textColorHex = "#FFF4E0"
+                    }
+                    .buttonStyle(.link)
+                    .controlSize(.small)
+                }
+            }
         }
     }
 
@@ -307,7 +324,7 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(viewModel.selectedItem == nil && !viewModel.hasAnyEditsToReset)
+                .disabled(viewModel.selectedItem == nil || !viewModel.hasAnyEditsToReset)
             }
 
             // Cropping controls
@@ -398,6 +415,12 @@ struct InspectorView: View {
                 value: $viewModel.preset.tonalAdjustments.exposureEV,
                 range: -2.0...2.0,
                 format: { String(format: "%+.2f EV", $0) }
+            )
+            LabeledSlider(
+                title: "Brightness",
+                value: $viewModel.preset.tonalAdjustments.brightness,
+                range: -0.4...0.4,
+                format: { String(format: "%+.2f", $0) }
             )
             LabeledSlider(
                 title: "Contrast",

@@ -17,6 +17,7 @@ final class PhotoBatchViewModel {
         didSet {
             if selectedItemID != oldValue {
                 isCropping = false
+                uncroppedPreviewImage = nil
                 syncDraftCropFromSelected()
                 schedulePreviewRender(immediate: true)
             }
@@ -243,7 +244,14 @@ final class PhotoBatchViewModel {
         let normH = min(1.0, max(0.08, pxH / imgH))
         let normX = max(0.0, min(1.0 - normW, centerX / imgW - normW / 2.0))
         let normY = max(0.0, min(1.0 - normH, centerY / imgH - normH / 2.0))
-        draftCropRect = NormalizedCropRect(x: normX, y: normY, width: normW, height: normH).clamped()
+        let snapped = NormalizedCropRect(x: normX, y: normY, width: normW, height: normH).clamped()
+        draftCropRect = snapped
+
+        // If the user already has a crop applied outside Crop Mode, update it live so the picker gives immediate feedback.
+        if !isCropping, selectedPhotoHasCrop, let idx = selectedItemIndex {
+            items[idx].perPhotoCrop = snapped.isFullImage ? nil : snapped
+            schedulePreviewRender(immediate: true)
+        }
     }
 
     /// Uses Apple Vision on-device AI saliency & face detection to crop the selected photo to the best framing.
@@ -351,8 +359,27 @@ final class PhotoBatchViewModel {
 
     // MARK: - Presets & Resets
 
-    func applyPreset(_ newPreset: BatchEditPreset) {
-        preset = newPreset
+    /// Applies the visual stamp style of a built-in preset while preserving the user's
+    /// current crop, rotation, tonal adjustments, film filter, caption, and EXIF date settings.
+    func applyPreset(_ stylePreset: BatchEditPreset) {
+        var updated = stylePreset
+        updated.rotation = preset.rotation
+        updated.crop = preset.crop
+        updated.tonalAdjustments = preset.tonalAdjustments
+        updated.filmFilter = preset.filmFilter
+        updated.filmFilterIntensity = preset.filmFilterIntensity
+        updated.captionText = preset.captionText
+        updated.showCaptureDate = preset.showCaptureDate
+        updated.dateFormatStyle = preset.dateFormatStyle
+        preset = updated
+    }
+
+    var shouldWarnDarkInkOnLightBlend: Bool {
+        guard preset.placement == .burnedIn else { return false }
+        let mode = preset.burnedIn.blendMode
+        guard mode == .screen || mode == .addition else { return false }
+        let color = ColorHexParser.parse(preset.textColorHex, fallback: .charcoal)
+        return color.relativeLuminance < 0.25
     }
 
     func resetTonalAndRotation() {
@@ -444,6 +471,7 @@ final class PhotoBatchViewModel {
             if items.isEmpty {
                 selectedItemID = nil
                 previewImage = nil
+                uncroppedPreviewImage = nil
                 previewResolvedBlendMode = nil
                 previewOutputDimensions = nil
             } else {
@@ -456,8 +484,10 @@ final class PhotoBatchViewModel {
     func clearAllItems() {
         items.removeAll()
         selectedItemID = nil
+        isCropping = false
         cachedPreviewSource = nil
         previewImage = nil
+        uncroppedPreviewImage = nil
         previewResolvedBlendMode = nil
         previewOutputDimensions = nil
         lastExportSummary = nil
@@ -523,7 +553,7 @@ final class PhotoBatchViewModel {
 
                 guard !Task.isCancelled else { return nil }
                 let compositeResult = compositor.composite(image: sourceCI, metadata: exif, preset: effective)
-                guard let cg = try? compositor.renderCGImage(from: sourceCI, metadata: exif, preset: effective) else {
+                guard let cg = try? compositor.renderCGImage(from: compositeResult) else {
                     return nil
                 }
 
@@ -537,11 +567,7 @@ final class PhotoBatchViewModel {
                         filmFilter: effective.filmFilter,
                         filmFilterIntensity: effective.filmFilterIntensity
                     )
-                    let ctx = CIContext(options: [
-                        .workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any,
-                        .outputColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any
-                    ])
-                    uncroppedCG = ctx.createCGImage(uncroppedCI, from: uncroppedCI.extent)
+                    uncroppedCG = compositor.renderCIImage(uncroppedCI)
                 }
 
                 return (sourceCI, cg, uncroppedCG, compositeResult.resolvedBlendMode, compositeResult.geometry.canvasSize)

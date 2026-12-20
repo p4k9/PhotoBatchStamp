@@ -2,11 +2,30 @@ import AppKit
 import PhotoBatchCore
 import SwiftUI
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    var onOpenURLs: (([URL]) -> Void)?
+    private var pendingURLs: [URL] = []
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Ensure launching via `swift run` brings the window to the foreground as a normal macOS app.
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let onOpenURLs {
+            onOpenURLs(urls)
+        } else {
+            pendingURLs.append(contentsOf: urls)
+        }
+    }
+
+    func flushPendingURLs() {
+        guard !pendingURLs.isEmpty, let onOpenURLs else { return }
+        let urls = pendingURLs
+        pendingURLs.removeAll()
+        onOpenURLs(urls)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -22,7 +41,16 @@ struct PhotoBatchStampApp: App {
     var body: some Scene {
         WindowGroup("PhotoBatchStamp") {
             MainWorkspaceView(viewModel: viewModel)
-                .frame(minWidth: 980, minHeight: 620)
+                .frame(minWidth: 1040, minHeight: 640)
+                .onAppear {
+                    appDelegate.onOpenURLs = { urls in
+                        viewModel.importURLs(urls)
+                    }
+                    appDelegate.flushPendingURLs()
+                }
+                .onOpenURL { url in
+                    viewModel.importURLs([url])
+                }
         }
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -100,7 +128,7 @@ private struct MainWorkspaceView: View {
                 .frame(minWidth: 210, idealWidth: 240, maxWidth: 320)
 
             PreviewCanvasView(viewModel: viewModel)
-                .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
 
             InspectorView(viewModel: viewModel)
         }

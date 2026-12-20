@@ -118,6 +118,21 @@ public final class WatermarkCompositor: @unchecked Sendable {
         }
     }
 
+    /// Renders an already-composited `CompositeResult` to a `CGImage` using the compositor's reused `CIContext`.
+    public func renderCGImage(from result: CompositeResult) throws -> CGImage {
+        let bounds = CGRect(origin: .zero, size: result.geometry.canvasSize)
+        guard let cgImage = ciContext.createCGImage(result.image, from: bounds) else {
+            throw WatermarkCompositorError.renderFailed
+        }
+        return cgImage
+    }
+
+    /// Renders an arbitrary `CIImage` to a `CGImage` using the compositor's reused `CIContext`.
+    public func renderCIImage(_ image: CIImage) -> CGImage? {
+        guard !image.extent.isInfinite, !image.extent.isEmpty else { return nil }
+        return ciContext.createCGImage(image, from: image.extent)
+    }
+
     /// Renders a `CIImage` + EXIF metadata + preset directly to a `CGImage`.
     public func renderCGImage(
         from image: CIImage,
@@ -125,11 +140,7 @@ public final class WatermarkCompositor: @unchecked Sendable {
         preset: BatchEditPreset
     ) throws -> CGImage {
         let result = composite(image: image, metadata: metadata, preset: preset)
-        let bounds = CGRect(origin: .zero, size: result.geometry.canvasSize)
-        guard let cgImage = ciContext.createCGImage(result.image, from: bounds) else {
-            throw WatermarkCompositorError.renderFailed
-        }
-        return cgImage
+        return try renderCGImage(from: result)
     }
 
     /// Renders a `CGImage` + EXIF metadata + preset directly to a `CGImage`.

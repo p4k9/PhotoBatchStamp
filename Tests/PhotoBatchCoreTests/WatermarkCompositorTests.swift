@@ -257,6 +257,26 @@ final class WatermarkCompositorTests: XCTestCase {
         XCTAssertEqual(dateRect2.midY, exifRect2.midY, accuracy: 1.0)
         XCTAssertLessThan(capRect2.maxX, dateRect2.minX, "Caption must stay left of centered EXIF date")
         XCTAssertLessThan(dateRect2.maxX, exifRect2.minX, "EXIF date must stay left of right-aligned photo data")
+
+        // 3. Narrow portrait photo with a long caption + date + EXIF scales cleanly without overlap
+        let narrowPortrait = TestImageFactory.makeSolidImage(width: 360, height: 640, red: 0.2, green: 0.25, blue: 0.3)
+        var longCaptionPreset = withDatePreset
+        longCaptionPreset.captionText = "Evening Street Market In District 5"
+        let narrowResult = compositor.composite(
+            image: CIImage(cgImage: narrowPortrait),
+            metadata: exifWithDate,
+            preset: longCaptionPreset
+        )
+        let narrowCap = try XCTUnwrap(narrowResult.captionDrawnRect)
+        let narrowDate = try XCTUnwrap(narrowResult.dateDrawnRect)
+        let narrowExif = try XCTUnwrap(narrowResult.exifDrawnRect)
+        XCTAssertLessThan(narrowCap.maxX, narrowDate.minX, "Long caption should scale down rather than overlap date")
+        XCTAssertLessThan(narrowDate.maxX, narrowExif.minX, "Date should stay cleanly separated from EXIF on narrow portrait")
+
+        // 4. Direct renderCGImage(from: CompositeResult) produces identical dimensions using reused CIContext
+        let directCG = try compositor.renderCGImage(from: narrowResult)
+        XCTAssertEqual(directCG.width, Int(narrowResult.geometry.canvasSize.width))
+        XCTAssertEqual(directCG.height, Int(narrowResult.geometry.canvasSize.height))
     }
 
     func testCropIntegrationAndAIAutoCropper() throws {

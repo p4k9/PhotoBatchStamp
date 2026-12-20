@@ -14,18 +14,22 @@ struct PreviewCanvasView: View {
             ZStack {
                 Color(nsColor: .underPageBackgroundColor)
 
-                if viewModel.isCropping, let uncropped = viewModel.uncroppedPreviewImage {
-                    VStack(spacing: 0) {
-                        CropOverlayView(
-                            image: uncropped,
-                            cropRect: $viewModel.draftCropRect,
-                            aspectRatio: viewModel.cropAspectRatio
-                        )
-                        .padding(24)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if viewModel.isCropping {
+                    if let uncropped = viewModel.uncroppedPreviewImage {
+                        VStack(spacing: 0) {
+                            CropOverlayView(
+                                image: uncropped,
+                                cropRect: $viewModel.draftCropRect,
+                                aspectRatio: viewModel.cropAspectRatio
+                            )
+                            .padding(24)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        Divider()
-                        cropActionToolbar
+                            Divider()
+                            cropActionToolbar
+                        }
+                    } else {
+                        ProgressView("Preparing crop view…")
                     }
                 } else if let previewImage = viewModel.previewImage {
                     Image(nsImage: previewImage)
@@ -117,16 +121,26 @@ struct PreviewCanvasView: View {
                     .font(.headline)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
+
+            if viewModel.preset.filmFilter != .none {
+                Text(viewModel.preset.filmFilter.displayName)
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.16), in: Capsule())
+                    .lineLimit(1)
+            }
 
             if viewModel.preset.placement == .burnedIn,
                let resolved = viewModel.previewResolvedBlendMode {
                 let prefix = viewModel.preset.burnedIn.blendMode == .auto ? "Auto → " : "Blend: "
                 Text("\(prefix)\(resolved.rawValue.capitalized)")
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 8)
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    .lineLimit(1)
             }
 
             Picker("Placement", selection: $viewModel.preset.placement) {
@@ -135,7 +149,8 @@ struct PreviewCanvasView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 162)
+            .controlSize(.small)
+            .frame(width: 150)
 
             HStack(spacing: 4) {
                 Button {
@@ -145,6 +160,7 @@ struct PreviewCanvasView: View {
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
                 .tint(viewModel.isCropping || viewModel.selectedPhotoHasCrop ? .accentColor : nil)
                 .disabled(viewModel.selectedItem == nil)
                 .help(viewModel.isCropping ? "Apply crop (⌘K)" : "Crop photo (⌘K)")
@@ -155,6 +171,7 @@ struct PreviewCanvasView: View {
                     Image(systemName: "sparkles")
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
                 .disabled(viewModel.selectedItem == nil || viewModel.isRunningAutoCrop)
                 .help("AI Auto-Crop to best framing (⇧⌘A)")
 
@@ -163,6 +180,7 @@ struct PreviewCanvasView: View {
                 } label: {
                     Image(systemName: "rotate.left")
                 }
+                .controlSize(.small)
                 .disabled(viewModel.selectedItem == nil)
                 .help("Rotate counter-clockwise (⌘[)")
 
@@ -171,6 +189,7 @@ struct PreviewCanvasView: View {
                 } label: {
                     Image(systemName: "rotate.right")
                 }
+                .controlSize(.small)
                 .disabled(viewModel.selectedItem == nil)
                 .help("Rotate clockwise (⌘])")
 
@@ -179,6 +198,7 @@ struct PreviewCanvasView: View {
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
                 }
+                .controlSize(.small)
                 .disabled(viewModel.selectedItem == nil || !viewModel.hasAnyEditsToReset)
                 .help("Reset photo to original (⌥⌘R)")
             }
