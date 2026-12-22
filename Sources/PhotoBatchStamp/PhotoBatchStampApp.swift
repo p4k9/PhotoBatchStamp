@@ -36,23 +36,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct PhotoBatchStampApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @AppStorage("showWelcomeOnLaunch") private var showWelcomeOnLaunch: Bool = true
+    @State private var showSplash: Bool = true
+    @State private var hasInitializedSplash: Bool = false
     @State private var viewModel = PhotoBatchViewModel()
 
     var body: some Scene {
         WindowGroup("PhotoBatchStamp") {
-            MainWorkspaceView(viewModel: viewModel)
-                .frame(minWidth: 1040, minHeight: 640)
-                .onAppear {
-                    appDelegate.onOpenURLs = { urls in
-                        viewModel.importURLs(urls)
-                    }
-                    appDelegate.flushPendingURLs()
+            ZStack {
+                if showSplash {
+                    WelcomeSplashView(
+                        showOnStartup: $showWelcomeOnLaunch,
+                        onContinue: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showSplash = false
+                            }
+                        },
+                        onImportAndContinue: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showSplash = false
+                            }
+                            viewModel.presentImportPanel()
+                        }
+                    )
+                    .transition(.opacity)
+                } else {
+                    MainWorkspaceView(viewModel: viewModel)
+                        .transition(.opacity)
                 }
-                .onOpenURL { url in
-                    viewModel.importURLs([url])
+            }
+            .frame(minWidth: 1040, minHeight: 640)
+            .onAppear {
+                if !hasInitializedSplash {
+                    hasInitializedSplash = true
+                    showSplash = showWelcomeOnLaunch
                 }
+                appDelegate.onOpenURLs = { urls in
+                    showSplash = false
+                    viewModel.importURLs(urls)
+                }
+                appDelegate.flushPendingURLs()
+            }
+            .onOpenURL { url in
+                showSplash = false
+                viewModel.importURLs([url])
+            }
         }
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Show Welcome Screen") {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showSplash = true
+                    }
+                }
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("Import Photos or Folders…") {
                     viewModel.presentImportPanel()
