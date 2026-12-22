@@ -59,6 +59,14 @@ struct PhotoBatchStampApp: App {
                 }
                 .keyboardShortcut("o", modifiers: [.command])
 
+                Divider()
+
+                Button("Export Current Photo…") {
+                    viewModel.presentExportSinglePhotoPanelAndRun()
+                }
+                .keyboardShortcut("e", modifiers: [.command])
+                .disabled(viewModel.selectedItem == nil || viewModel.isExporting)
+
                 Button("Export Batch…") {
                     viewModel.presentExportPanelAndRun()
                 }

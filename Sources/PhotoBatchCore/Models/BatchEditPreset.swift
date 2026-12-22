@@ -201,8 +201,10 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
     // MARK: - Caption, Date & Placement
     /// Optional caption displayed on the left of the single bottom stamp line.
     public var captionText: String?
-    /// When `true`, renders the EXIF capture date in the center between caption and photo data.
+    /// When `true`, renders the EXIF capture date (or `customDateOverride`) in the center between caption and photo data.
     public var showCaptureDate: Bool
+    /// Optional custom date overriding EXIF capture date (stored in UTC calendar coordinates).
+    public var customDateOverride: Date?
     /// Display format used when `showCaptureDate` is enabled.
     public var dateFormatStyle: StampDateFormat
     /// Placement strategy: Polaroid-style `.borderFrame` or full-bleed `.burnedIn`.
@@ -226,6 +228,7 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         textColorHex: String = "#000000",
         captionText: String? = nil,
         showCaptureDate: Bool = false,
+        customDateOverride: Date? = nil,
         dateFormatStyle: StampDateFormat = .isoDate,
         placement: StampPlacement = .borderFrame,
         borderFrame: BorderFrameOptions = BorderFrameOptions(),
@@ -244,6 +247,7 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         self.textColorHex = textColorHex
         self.captionText = captionText
         self.showCaptureDate = showCaptureDate
+        self.customDateOverride = customDateOverride
         self.dateFormatStyle = dateFormatStyle
         self.placement = placement
         self.borderFrame = borderFrame

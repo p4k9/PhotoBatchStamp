@@ -59,6 +59,7 @@ struct FilmstripSidebarView: View {
                         FilmstripRowView(
                             item: item,
                             exifBadge: viewModel.exifBadge(for: item),
+                            onExportSingle: { viewModel.presentExportSinglePhotoPanelAndRun(for: item) },
                             onRemove: { viewModel.removeItem(item) }
                         )
                         .tag(item.id)
@@ -83,6 +84,7 @@ struct FilmstripSidebarView: View {
 private struct FilmstripRowView: View {
     let item: PhotoItem
     let exifBadge: String
+    let onExportSingle: () -> Void
     let onRemove: () -> Void
 
     var body: some View {
@@ -120,7 +122,8 @@ private struct FilmstripRowView: View {
 
                 if item.perPhotoQuarterTurns % 4 != 0
                     || !item.perPhotoCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || (item.perPhotoCrop.map { !$0.isFullImage } ?? false) {
+                    || (item.perPhotoCrop.map { !$0.isFullImage } ?? false)
+                    || item.perPhotoDateOverride != nil {
                     HStack(spacing: 4) {
                         if item.perPhotoCrop.map({ !$0.isFullImage }) ?? false {
                             Image(systemName: "crop")
@@ -137,6 +140,11 @@ private struct FilmstripRowView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.tint)
                         }
+                        if item.perPhotoDateOverride != nil {
+                            Image(systemName: "calendar")
+                                .font(.caption2)
+                                .foregroundStyle(.tint)
+                        }
                     }
                 }
             }
@@ -145,6 +153,7 @@ private struct FilmstripRowView: View {
         }
         .padding(.vertical, 3)
         .contextMenu {
+            Button("Export This Photo…", action: onExportSingle)
             Button("Reveal in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([item.url])
             }

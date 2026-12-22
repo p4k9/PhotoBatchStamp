@@ -173,6 +173,23 @@ public final class BatchExporter: Sendable {
         self.exifReader = exifReader
     }
 
+    /// Exports a single image URL directly to a caller-chosen file URL (e.g. from an `NSSavePanel`).
+    public func exportSingle(
+        sourceURL: URL,
+        destinationURL: URL,
+        preset: BatchEditPreset,
+        options: ExportOptions = ExportOptions()
+    ) throws -> URL {
+        let parentDir = destinationURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        return try exportSingle(
+            sourceURL: sourceURL,
+            toDestinationURL: destinationURL,
+            preset: preset,
+            options: options
+        )
+    }
+
     /// Exports a single image URL to `outputDirectory` using `preset` and `options`.
     public func exportSingle(
         sourceURL: URL,

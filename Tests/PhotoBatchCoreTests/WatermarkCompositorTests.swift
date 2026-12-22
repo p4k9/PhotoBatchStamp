@@ -389,4 +389,36 @@ final class WatermarkCompositorTests: XCTestCase {
         )
         XCTAssertGreaterThan(centerLuminance, 0.45)
     }
+
+    func testStraighteningTrimsWithinOriginalBoundsWithZeroEmptyCorners() throws {
+        let source = TestImageFactory.makeSolidImage(width: 600, height: 400, red: 0.32, green: 0.56, blue: 0.78)
+
+        for angle in [6.5, -11.0, 15.0] {
+            var preset = BatchEditPreset.burnedInOptical
+            preset.rotation = RotationDelta(quarterTurns: 0, fineDegrees: angle)
+
+            let rendered = try compositor.renderCGImage(from: source, metadata: .empty, preset: preset)
+
+            // Trimmed strictly within original 600x400 size and preserves original 3:2 aspect ratio
+            XCTAssertLessThan(rendered.width, 600, "Straightening by \(angle)° should trim width inside original 600px")
+            XCTAssertLessThan(rendered.height, 400, "Straightening by \(angle)° should trim height inside original 400px")
+            XCTAssertGreaterThan(rendered.width, 350)
+            XCTAssertGreaterThan(rendered.height, 230)
+            let ratio = Double(rendered.width) / Double(rendered.height)
+            XCTAssertEqual(ratio, 1.5, accuracy: 0.02, "Straightening should preserve original aspect ratio")
+
+            // Verify all four outer corners contain solid opaque photo pixels (no black/transparent wedges)
+            let corners = [
+                (1, 1),
+                (rendered.width - 2, 1),
+                (1, rendered.height - 2),
+                (rendered.width - 2, rendered.height - 2)
+            ]
+            for (x, y) in corners {
+                let px = TestImageFactory.samplePixelBottomLeft(in: rendered, x: x, y: y)
+                XCTAssertEqual(px.a, 255, "Corner (\(x),\(y)) at \(angle)° must be opaque")
+                XCTAssertGreaterThan(px.b, 180, "Corner (\(x),\(y)) at \(angle)° must contain real photo pixels, not empty wedge")
+            }
+        }
+    }
 }

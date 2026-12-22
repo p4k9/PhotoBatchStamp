@@ -75,13 +75,59 @@ public struct ImageAdjustmentPipeline: Sendable {
         }
 
         if abs(rotation.fineDegrees) >= 1e-6 {
+            let origW = current.extent.width
+            let origH = current.extent.height
             // In CoreImage (bottom-left origin), positive affine angle rotates counter-clockwise,
             // so clockwise rotation uses a negative angle.
             let radians = -CGFloat(rotation.fineDegrees * .pi / 180.0)
-            current = normalizeOrigin(current.transformed(by: CGAffineTransform(rotationAngle: radians)))
+            let rotated = current.transformed(by: CGAffineTransform(rotationAngle: radians))
+
+            // Trim cleanly to the largest inscribed axis-aligned rectangle with the original
+            // aspect ratio so straightening never leaves empty corner wedges or exceeds the
+            // original photo dimensions.
+            let trimmedRect = Self.inscribedStraightenedRect(
+                originalSize: CGSize(width: origW, height: origH),
+                rotatedExtent: rotated.extent,
+                angleDegrees: rotation.fineDegrees
+            )
+            current = normalizeOrigin(rotated.cropped(to: trimmedRect))
         }
 
         return current
+    }
+
+    /// Computes the largest centered axis-aligned rectangle (preserving `originalSize`'s aspect ratio)
+    /// that fits completely inside an image rotated by `angleDegrees`, guaranteeing zero empty corners
+    /// and dimensions within `originalSize`.
+    public static func inscribedStraightenedRect(
+        originalSize: CGSize,
+        rotatedExtent: CGRect,
+        angleDegrees: Double
+    ) -> CGRect {
+        let w = max(1.0, Double(originalSize.width))
+        let h = max(1.0, Double(originalSize.height))
+        let alpha = abs(angleDegrees).truncatingRemainder(dividingBy: 90.0) * .pi / 180.0
+        guard alpha > 1e-7 else {
+            return CGRect(
+                x: rotatedExtent.midX - CGFloat(w) / 2.0,
+                y: rotatedExtent.midY - CGFloat(h) / 2.0,
+                width: CGFloat(w),
+                height: CGFloat(h)
+            )
+        }
+
+        let cosA = cos(alpha)
+        let sinA = sin(alpha)
+        let scaleX = w / (w * cosA + h * sinA)
+        let scaleY = h / (w * sinA + h * cosA)
+        let scale = max(0.05, min(1.0, min(scaleX, scaleY)))
+
+        // Use floor so sub-pixel rounding never extends outside the rotated opaque image boundary.
+        let trimmedW = max(1.0, floor(w * scale))
+        let trimmedH = max(1.0, floor(h * scale))
+        let originX = (rotatedExtent.midX - CGFloat(trimmedW) / 2.0).rounded()
+        let originY = (rotatedExtent.midY - CGFloat(trimmedH) / 2.0).rounded()
+        return CGRect(x: originX, y: originY, width: CGFloat(trimmedW), height: CGFloat(trimmedH))
     }
 
     /// Applies basic tonal adjustments (`CIExposureAdjust`, `CIColorControls`, `CITemperatureAndTint`, `CIHighlightShadowAdjust`).

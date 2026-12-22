@@ -114,6 +114,8 @@ public enum CropAspectRatio: String, Codable, CaseIterable, Equatable, Hashable,
 public enum StampDateFormat: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
     /// `2026-12-19`
     case isoDate
+    /// `12/19/2026` (`MM/DD/YYYY`)
+    case slashMDY
     /// `Dec 19, 2026`
     case mediumText
     /// `2026/12/19`
@@ -124,6 +126,7 @@ public enum StampDateFormat: String, Codable, CaseIterable, Equatable, Hashable,
     public var displayName: String {
         switch self {
         case .isoDate: return "2026-12-19"
+        case .slashMDY: return "12/19/2026"
         case .mediumText: return "Dec 19, 2026"
         case .slashYMD: return "2026/12/19"
         case .dotDMY: return "19.12.2026"

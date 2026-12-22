@@ -101,6 +101,30 @@ final class BatchExporterTests: XCTestCase {
         XCTAssertEqual(image.height, 150)
     }
 
+    func testExportSinglePhotoToExactDestinationURL() throws {
+        let inputURL = tempDir.appendingPathComponent("portrait.jpg")
+        try TestImageFactory.makeJPEGData(
+            width: 300,
+            height: 200,
+            exif: [kCGImagePropertyExifISOSpeedRatings: [200]]
+        ).write(to: inputURL)
+
+        let customDestination = tempDir
+            .appendingPathComponent("custom_exports", isDirectory: true)
+            .appendingPathComponent("my_favorite_print.jpg")
+
+        let writtenURL = try exporter.exportSingle(
+            sourceURL: inputURL,
+            destinationURL: customDestination,
+            preset: .polaroidClassic,
+            options: ExportOptions(format: .jpeg, quality: 0.95)
+        )
+
+        XCTAssertEqual(writtenURL, customDestination)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: customDestination.path))
+        XCTAssertEqual(exifReader.read(from: customDestination).iso, 200)
+    }
+
     func testExportBatchProcessesMultipleItemsReportsProgressAndIsolatesFailures() async throws {
         let img1 = tempDir.appendingPathComponent("a.jpg")
         let img2 = tempDir.appendingPathComponent("b.jpg")

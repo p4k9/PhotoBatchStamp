@@ -298,14 +298,38 @@ struct InspectorView: View {
                     }
                 }
 
-                if let dateSummary = viewModel.selectedExifDateSummary {
-                    Text("Detected EXIF date: \(dateSummary)")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                } else if viewModel.selectedItem != nil {
-                    Text("Selected photo has no EXIF capture date.")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                HStack {
+                    DatePicker(
+                        "Stamp Date",
+                        selection: Binding(
+                            get: { viewModel.selectedPhotoPickerDate },
+                            set: { viewModel.setSelectedPhotoDateOverride($0) }
+                        ),
+                        displayedComponents: [.date]
+                    )
+                    .datePickerStyle(.compact)
+                }
+
+                HStack {
+                    if viewModel.selectedPhotoHasDateOverride {
+                        Text("Custom date active")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Use EXIF Date") {
+                            viewModel.clearSelectedPhotoDateOverride()
+                        }
+                        .buttonStyle(.link)
+                        .controlSize(.small)
+                    } else if let dateSummary = viewModel.selectedExifDateSummary {
+                        Text("EXIF date: \(dateSummary)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                    } else if viewModel.selectedItem != nil {
+                        Text("No EXIF date — pick a date above to stamp.")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
             }
         }
@@ -455,11 +479,11 @@ struct InspectorView: View {
         }
     }
 
-    // MARK: - Batch Export
+    // MARK: - Export
 
     private var exportSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Batch Export")
+            Text("Export")
                 .font(.headline)
 
             Picker("Format", selection: $viewModel.exportOptions.format) {
@@ -490,29 +514,44 @@ struct InspectorView: View {
             Toggle("Preserve EXIF Metadata", isOn: $viewModel.exportOptions.preserveExifMetadata)
             Toggle("Overwrite Existing Files", isOn: $viewModel.exportOptions.overwriteExisting)
 
-            Button {
-                viewModel.presentExportPanelAndRun()
-            } label: {
-                HStack {
-                    Spacer()
-                    if viewModel.isExporting {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Exporting…")
-                    } else {
-                        Label(
-                            viewModel.items.isEmpty
-                                ? "Export Batch…"
-                                : "Export \(viewModel.items.count) Photo\(viewModel.items.count == 1 ? "" : "s")…",
-                            systemImage: "square.and.arrow.up"
-                        )
+            VStack(spacing: 8) {
+                Button {
+                    viewModel.presentExportSinglePhotoPanelAndRun()
+                } label: {
+                    HStack {
+                        Spacer()
+                        Label("Export Current Photo…", systemImage: "photo.badge.arrow.down")
+                        Spacer()
                     }
-                    Spacer()
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(viewModel.selectedItem == nil || viewModel.isExporting)
+
+                Button {
+                    viewModel.presentExportPanelAndRun()
+                } label: {
+                    HStack {
+                        Spacer()
+                        if viewModel.isExporting {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Exporting…")
+                        } else {
+                            Label(
+                                viewModel.items.isEmpty
+                                    ? "Export Batch…"
+                                    : "Export All \(viewModel.items.count) Photo\(viewModel.items.count == 1 ? "" : "s")…",
+                                systemImage: "square.and.arrow.up"
+                            )
+                        }
+                        Spacer()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(viewModel.items.isEmpty || viewModel.isExporting)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(viewModel.items.isEmpty || viewModel.isExporting)
             .padding(.top, 4)
         }
     }

@@ -127,8 +127,29 @@ final class PhotoBatchViewModel {
     }
 
     var selectedExifDateSummary: String? {
-        guard let item = selectedItem, let date = item.exif.captureDate else { return nil }
+        guard let item = selectedItem,
+              let date = item.perPhotoDateOverride ?? preset.customDateOverride ?? item.exif.captureDate else {
+            return nil
+        }
         return formatter.formatDate(date, style: preset.dateFormatStyle)
+    }
+
+    var selectedPhotoHasDateOverride: Bool {
+        if let item = selectedItem, item.perPhotoDateOverride != nil {
+            return true
+        }
+        return preset.customDateOverride != nil
+    }
+
+    /// Date presented in the SwiftUI `DatePicker` (converted from UTC EXIF wall-clock date to local calendar).
+    var selectedPhotoPickerDate: Date {
+        let effectiveUTC = selectedItem?.perPhotoDateOverride
+            ?? preset.customDateOverride
+            ?? selectedItem?.exif.captureDate
+        if let effectiveUTC {
+            return Self.localDate(fromUTCDate: effectiveUTC)
+        }
+        return Date()
     }
 
     var selectedPhotoHasCrop: Bool {
@@ -140,7 +161,8 @@ final class PhotoBatchViewModel {
     var hasAnyEditsToReset: Bool {
         if !preset.rotation.isIdentity
             || !preset.tonalAdjustments.isIdentity
-            || preset.filmFilter != .none {
+            || preset.filmFilter != .none
+            || preset.customDateOverride != nil {
             return true
         }
         if let crop = preset.crop, !crop.isFullImage {
@@ -149,7 +171,8 @@ final class PhotoBatchViewModel {
         if let item = selectedItem {
             if item.perPhotoQuarterTurns % 4 != 0
                 || !item.perPhotoCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || (item.perPhotoCrop.map { !$0.isFullImage } ?? false) {
+                || (item.perPhotoCrop.map { !$0.isFullImage } ?? false)
+                || item.perPhotoDateOverride != nil {
                 return true
             }
         }
@@ -163,6 +186,9 @@ final class PhotoBatchViewModel {
         }
         if let photoCrop = item.perPhotoCrop {
             effective.crop = photoCrop.isFullImage ? nil : photoCrop
+        }
+        if let dateOverride = item.perPhotoDateOverride {
+            effective.customDateOverride = dateOverride
         }
         let trimmedOverride = item.perPhotoCaption.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedOverride.isEmpty {
@@ -330,11 +356,30 @@ final class PhotoBatchViewModel {
         schedulePreviewRender(immediate: false)
     }
 
+    func setSelectedPhotoDateOverride(_ localDate: Date) {
+        let utcDate = Self.utcDate(fromLocalDate: localDate)
+        if let idx = selectedItemIndex {
+            items[idx].perPhotoDateOverride = utcDate
+            schedulePreviewRender(immediate: true)
+        } else {
+            preset.customDateOverride = utcDate
+        }
+    }
+
+    func clearSelectedPhotoDateOverride() {
+        if let idx = selectedItemIndex {
+            items[idx].perPhotoDateOverride = nil
+        }
+        preset.customDateOverride = nil
+        schedulePreviewRender(immediate: true)
+    }
+
     func resetSelectedPhotoOverrides() {
         guard let idx = selectedItemIndex else { return }
         items[idx].perPhotoQuarterTurns = 0
         items[idx].perPhotoCaption = ""
         items[idx].perPhotoCrop = nil
+        items[idx].perPhotoDateOverride = nil
         draftCropRect = .full
         schedulePreviewRender(immediate: true)
     }
@@ -347,10 +392,12 @@ final class PhotoBatchViewModel {
         preset.tonalAdjustments = .neutral
         preset.filmFilter = .none
         preset.filmFilterIntensity = 1.0
+        preset.customDateOverride = nil
         if let idx = selectedItemIndex {
             items[idx].perPhotoQuarterTurns = 0
             items[idx].perPhotoCrop = nil
             items[idx].perPhotoCaption = ""
+            items[idx].perPhotoDateOverride = nil
         }
         draftCropRect = .full
         statusBanner = "Restored photo to original."
@@ -370,6 +417,7 @@ final class PhotoBatchViewModel {
         updated.filmFilterIntensity = preset.filmFilterIntensity
         updated.captionText = preset.captionText
         updated.showCaptureDate = preset.showCaptureDate
+        updated.customDateOverride = preset.customDateOverride
         updated.dateFormatStyle = preset.dateFormatStyle
         preset = updated
     }
@@ -594,7 +642,75 @@ final class PhotoBatchViewModel {
         }
     }
 
-    // MARK: - Batch Export
+    // MARK: - Single-Photo & Batch Export
+
+    func presentExportSinglePhotoPanelAndRun(for targetItem: PhotoItem? = nil) {
+        guard !isExporting, let item = targetItem ?? selectedItem else { return }
+
+        let baseName = item.url.deletingPathExtension().lastPathComponent
+        let sanitizedSuffix = exportOptions.filenameSuffix
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        let suggestedFilename = "\(baseName)\(sanitizedSuffix).\(exportOptions.format.fileExtension)"
+
+        let panel = NSSavePanel()
+        panel.title = "Export Photo"
+        panel.message = "Save stamped copy of \(item.filename)."
+        panel.prompt = "Export"
+        panel.canCreateDirectories = true
+        panel.allowedContentTypes = [exportOptions.format.utType]
+        panel.nameFieldStringValue = suggestedFilename
+
+        guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
+        exportSinglePhoto(item, to: destinationURL)
+    }
+
+    func exportSinglePhoto(_ item: PhotoItem, to destinationURL: URL) {
+        exportTask?.cancel()
+
+        let effective = effectivePreset(for: item)
+        let options = exportOptions
+        let exporter = self.exporter
+        let sourceURL = item.url
+        let itemID = item.id
+
+        isExporting = true
+        lastExportSummary = nil
+        exportProgress = BatchExportProgress(completedCount: 0, totalCount: 1, currentURL: sourceURL)
+        statusBanner = "Exporting \(item.filename)…"
+
+        exportTask = Task {
+            let result: BatchItemResult = await Task.detached(priority: .userInitiated) {
+                do {
+                    let writtenURL = try exporter.exportSingle(
+                        sourceURL: sourceURL,
+                        destinationURL: destinationURL,
+                        preset: effective,
+                        options: options
+                    )
+                    return BatchItemResult(id: itemID, sourceURL: sourceURL, outputURL: writtenURL, errorDescription: nil)
+                } catch {
+                    return BatchItemResult(id: itemID, sourceURL: sourceURL, outputURL: nil, errorDescription: error.localizedDescription)
+                }
+            }.value
+
+            await MainActor.run {
+                self.exportProgress = BatchExportProgress(completedCount: 1, totalCount: 1, currentURL: sourceURL)
+                self.isExporting = false
+                let summary = BatchExportSummary(
+                    outputDirectory: destinationURL.deletingLastPathComponent(),
+                    results: [result],
+                    cancelled: false
+                )
+                self.lastExportSummary = summary
+                if result.succeeded {
+                    self.statusBanner = "Exported \(destinationURL.lastPathComponent)."
+                } else {
+                    self.statusBanner = "Export failed: \(result.errorDescription ?? "Unknown error")"
+                }
+            }
+        }
+    }
 
     func presentExportPanelAndRun() {
         guard !items.isEmpty, !isExporting else { return }
@@ -729,6 +845,36 @@ final class PhotoBatchViewModel {
             return nil
         }
         return loadDownscaledCGImage(from: source, maxPixelSize: maxPixelSize)
+    }
+
+    nonisolated private static func localDate(fromUTCDate utcDate: Date) -> Date {
+        var utcCal = Calendar(identifier: .gregorian)
+        utcCal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let comps = utcCal.dateComponents([.year, .month, .day], from: utcDate)
+
+        var localCal = Calendar(identifier: .gregorian)
+        localCal.timeZone = TimeZone.current
+        var localComps = DateComponents()
+        localComps.year = comps.year
+        localComps.month = comps.month
+        localComps.day = comps.day
+        localComps.hour = 12
+        return localCal.date(from: localComps) ?? utcDate
+    }
+
+    nonisolated private static func utcDate(fromLocalDate localDate: Date) -> Date {
+        var localCal = Calendar(identifier: .gregorian)
+        localCal.timeZone = TimeZone.current
+        let comps = localCal.dateComponents([.year, .month, .day], from: localDate)
+
+        var utcCal = Calendar(identifier: .gregorian)
+        utcCal.timeZone = TimeZone(secondsFromGMT: 0)!
+        var utcComps = DateComponents()
+        utcComps.year = comps.year
+        utcComps.month = comps.month
+        utcComps.day = comps.day
+        utcComps.hour = 12
+        return utcCal.date(from: utcComps) ?? localDate
     }
 
     nonisolated private static func loadDownscaledCGImage(from source: CGImageSource, maxPixelSize: Int) -> CGImage? {

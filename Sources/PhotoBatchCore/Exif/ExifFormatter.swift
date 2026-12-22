@@ -62,9 +62,11 @@ public struct ExifFormatter: Sendable {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    /// Formats an EXIF capture date using the preset's date style when `preset.showCaptureDate` is enabled.
+    /// Formats an EXIF capture date (or `preset.customDateOverride`) using the preset's date style
+    /// when `preset.showCaptureDate` is enabled.
     public func formattedDate(from metadata: ExifMetadata, preset: BatchEditPreset) -> String? {
-        guard preset.showCaptureDate, let date = metadata.captureDate else {
+        guard preset.showCaptureDate,
+              let date = preset.customDateOverride ?? metadata.captureDate else {
             return nil
         }
         return formatDate(date, style: preset.dateFormatStyle)
@@ -80,6 +82,8 @@ public struct ExifFormatter: Sendable {
         switch style {
         case .isoDate:
             formatter.dateFormat = "yyyy-MM-dd"
+        case .slashMDY:
+            formatter.dateFormat = "MM/dd/yyyy"
         case .mediumText:
             formatter.dateFormat = "MMM d, yyyy"
         case .slashYMD:

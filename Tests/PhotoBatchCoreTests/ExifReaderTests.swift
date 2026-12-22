@@ -113,9 +113,19 @@ final class ExifReaderTests: XCTestCase {
         let metadata = reader.read(from: jpeg)
         let date = try XCTUnwrap(metadata.captureDate)
         XCTAssertEqual(formatter.formatDate(date, style: .isoDate), "2026-12-19")
+        XCTAssertEqual(formatter.formatDate(date, style: .slashMDY), "12/19/2026")
         XCTAssertEqual(formatter.formatDate(date, style: .mediumText), "Dec 19, 2026")
         XCTAssertEqual(formatter.formatDate(date, style: .slashYMD), "2026/12/19")
         XCTAssertEqual(formatter.formatDate(date, style: .dotDMY), "19.12.2026")
+
+        // Custom date override replaces EXIF capture date and works even when EXIF date is absent
+        let customDate = try XCTUnwrap(ExifReader.parseExifDateString("2025:07:04 12:00:00"))
+        var overridePreset = BatchEditPreset.polaroidClassic
+        overridePreset.showCaptureDate = true
+        overridePreset.dateFormatStyle = .slashMDY
+        overridePreset.customDateOverride = customDate
+        XCTAssertEqual(formatter.formattedDate(from: metadata, preset: overridePreset), "07/04/2025")
+        XCTAssertEqual(formatter.formattedDate(from: .empty, preset: overridePreset), "07/04/2025")
 
         // Fallback to TIFF DateTime when EXIF DateTimeOriginal is absent
         let tiffProps: [CFString: Any] = [

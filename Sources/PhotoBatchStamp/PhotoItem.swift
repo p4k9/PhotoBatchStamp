@@ -13,6 +13,7 @@ struct PhotoItem: Identifiable, Equatable {
     var perPhotoQuarterTurns: Int
     var perPhotoCaption: String
     var perPhotoCrop: NormalizedCropRect?
+    var perPhotoDateOverride: Date?
 
     init(
         id: UUID = UUID(),
@@ -22,7 +23,8 @@ struct PhotoItem: Identifiable, Equatable {
         thumbnail: NSImage?,
         perPhotoQuarterTurns: Int = 0,
         perPhotoCaption: String = "",
-        perPhotoCrop: NormalizedCropRect? = nil
+        perPhotoCrop: NormalizedCropRect? = nil,
+        perPhotoDateOverride: Date? = nil
     ) {
         self.id = id
         self.url = url
@@ -33,6 +35,7 @@ struct PhotoItem: Identifiable, Equatable {
         self.perPhotoQuarterTurns = perPhotoQuarterTurns
         self.perPhotoCaption = perPhotoCaption
         self.perPhotoCrop = perPhotoCrop
+        self.perPhotoDateOverride = perPhotoDateOverride
     }
 
     static func == (lhs: PhotoItem, rhs: PhotoItem) -> Bool {
@@ -43,5 +46,6 @@ struct PhotoItem: Identifiable, Equatable {
             && lhs.perPhotoQuarterTurns == rhs.perPhotoQuarterTurns
             && lhs.perPhotoCaption == rhs.perPhotoCaption
             && lhs.perPhotoCrop == rhs.perPhotoCrop
+            && lhs.perPhotoDateOverride == rhs.perPhotoDateOverride
     }
 }

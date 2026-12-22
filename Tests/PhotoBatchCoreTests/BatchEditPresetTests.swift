@@ -25,7 +25,8 @@ final class BatchEditPresetTests: XCTestCase {
             textColorHex: "#F0E6D2CC",
             captionText: "Saigon Morning",
             showCaptureDate: true,
-            dateFormatStyle: .mediumText,
+            customDateOverride: ExifReader.parseExifDateString("2026:12:22 12:00:00"),
+            dateFormatStyle: .slashMDY,
             placement: .burnedIn,
             borderFrame: BorderFrameOptions(
                 sideBorderRatio: 0.03,
