@@ -140,4 +140,41 @@ final class ExifReaderTests: XCTestCase {
         XCTAssertNil(ExifReader.parseExifDateString("0000:00:00 00:00:00"))
         XCTAssertNil(ExifReader.parseExifDateString("invalid date"))
     }
+
+    func testReadsExtendedCameraLensAndFocalLengthAndFormatsTokens() {
+        let props: [CFString: Any] = [
+            kCGImagePropertyTIFFDictionary: [
+                kCGImagePropertyTIFFMake: "Leica Camera AG",
+                kCGImagePropertyTIFFModel: "Leica Q3"
+            ] as [CFString: Any],
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifISOSpeedRatings: [800],
+                kCGImagePropertyExifFNumber: 2.8,
+                kCGImagePropertyExifExposureTime: 1.0 / 250.0,
+                kCGImagePropertyExifLensModel: "Summilux 28mm f/1.7",
+                kCGImagePropertyExifFocalLength: 28.0
+            ] as [CFString: Any]
+        ]
+
+        let metadata = reader.parse(properties: props)
+        XCTAssertEqual(metadata.cameraModel, "Leica Q3")
+        XCTAssertEqual(metadata.lensModel, "Summilux 28mm f/1.7")
+        XCTAssertEqual(metadata.focalLengthMM ?? 0, 28.0, accuracy: 0.01)
+
+        // Hidden by default
+        XCTAssertEqual(
+            formatter.items(from: metadata, preset: .polaroidClassic),
+            ["ISO 800", "f/2.8", "1/250"]
+        )
+
+        // Included when enabled
+        var extendedPreset = BatchEditPreset.polaroidClassic
+        extendedPreset.showCameraModel = true
+        extendedPreset.showLensModel = true
+        extendedPreset.showFocalLength = true
+        XCTAssertEqual(
+            formatter.items(from: metadata, preset: extendedPreset),
+            ["Leica Q3", "Summilux 28mm f/1.7", "28mm", "ISO 800", "f/2.8", "1/250"]
+        )
+    }
 }

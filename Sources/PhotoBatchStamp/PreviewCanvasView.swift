@@ -1,3 +1,4 @@
+import AppKit
 import PhotoBatchCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -5,6 +6,8 @@ import UniformTypeIdentifiers
 struct PreviewCanvasView: View {
     @Bindable var viewModel: PhotoBatchViewModel
     @State private var isDropTargeted = false
+    @State private var keyDownMonitor: Any?
+    @State private var keyUpMonitor: Any?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,6 +34,32 @@ struct PreviewCanvasView: View {
                     } else {
                         ProgressView("Preparing crop view…")
                     }
+                } else if viewModel.isPeekingOriginal, let original = viewModel.originalPreviewImage {
+                    ZStack(alignment: .topLeading) {
+                        Image(nsImage: original)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .shadow(color: .black.opacity(0.32), radius: 14, x: 0, y: 6)
+                            .padding(28)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        Text("Original (Release Space to return)")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(16)
+                    }
+                } else if viewModel.isComparingSplit,
+                          let original = viewModel.originalPreviewImage,
+                          let edited = viewModel.previewImage {
+                    BeforeAfterComparisonView(
+                        originalImage: original,
+                        editedImage: edited,
+                        splitPosition: $viewModel.splitPosition
+                    )
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let previewImage = viewModel.previewImage {
                     Image(nsImage: previewImage)
                         .resizable()
@@ -52,8 +81,13 @@ struct PreviewCanvasView: View {
                                 ProgressView()
                                     .controlSize(.small)
                                 if viewModel.isRunningAutoCrop {
-                                    Text("AI Auto-Crop…")
-                                        .font(.caption)
+                                    if let batchProg = viewModel.batchAutoCropProgress {
+                                        Text("AI Auto-Crop \(batchProg)…")
+                                            .font(.caption)
+                                    } else {
+                                        Text("AI Auto-Crop…")
+                                            .font(.caption)
+                                    }
                                 }
                             }
                             .padding(.horizontal, 10)
@@ -91,6 +125,8 @@ struct PreviewCanvasView: View {
                 exportFooterBar
             }
         }
+        .onAppear { installSpacebarPeekMonitors() }
+        .onDisappear { removeSpacebarPeekMonitors() }
     }
 
     private var previewHeaderBar: some View {
@@ -150,9 +186,23 @@ struct PreviewCanvasView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .controlSize(.small)
-            .frame(width: 150)
+            .frame(width: 148)
 
             HStack(spacing: 4) {
+                Button {
+                    viewModel.isComparingSplit.toggle()
+                    if viewModel.isComparingSplit {
+                        viewModel.isCropping = false
+                    }
+                } label: {
+                    Image(systemName: "rectangle.split.2x1")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(viewModel.isComparingSplit ? .accentColor : nil)
+                .disabled(viewModel.selectedItem == nil)
+                .help("Before / After split comparison (\\ or hold Spacebar)")
+
                 Button {
                     viewModel.toggleCropMode()
                 } label: {
@@ -318,5 +368,42 @@ struct PreviewCanvasView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    // MARK: - Hold Spacebar for Before/After Original Peek
+
+    private func installSpacebarPeekMonitors() {
+        removeSpacebarPeekMonitors()
+        keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Ignore when user is typing in a TextField / NSTextView
+            if event.keyCode == 49,
+               !(NSApp.keyWindow?.firstResponder is NSTextView),
+               viewModel.selectedItem != nil,
+               !viewModel.isCropping {
+                if !event.isARepeat {
+                    viewModel.isPeekingOriginal = true
+                }
+                return nil
+            }
+            return event
+        }
+        keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { event in
+            if event.keyCode == 49, viewModel.isPeekingOriginal {
+                viewModel.isPeekingOriginal = false
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removeSpacebarPeekMonitors() {
+        if let keyDownMonitor {
+            NSEvent.removeMonitor(keyDownMonitor)
+            self.keyDownMonitor = nil
+        }
+        if let keyUpMonitor {
+            NSEvent.removeMonitor(keyUpMonitor)
+            self.keyUpMonitor = nil
+        }
     }
 }

@@ -91,6 +91,20 @@ struct PhotoBatchStampApp: App {
                 }
             }
 
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") {
+                    viewModel.undo()
+                }
+                .keyboardShortcut("z", modifiers: [.command])
+                .disabled(!viewModel.canUndo)
+
+                Button("Redo") {
+                    viewModel.redo()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!viewModel.canRedo)
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("Import Photos or Folders…") {
                     viewModel.presentImportPanel()
@@ -109,7 +123,7 @@ struct PhotoBatchStampApp: App {
                     viewModel.presentExportPanelAndRun()
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(viewModel.items.isEmpty || viewModel.isExporting)
+                .disabled(viewModel.itemsToExport.isEmpty || viewModel.isExporting)
             }
 
             CommandMenu("Photo") {
@@ -117,13 +131,65 @@ struct PhotoBatchStampApp: App {
                     viewModel.selectPreviousItem()
                 }
                 .keyboardShortcut(.leftArrow, modifiers: [.command])
-                .disabled(viewModel.selectedItemIndex == nil || viewModel.selectedItemIndex == 0)
+                .disabled(viewModel.selectedItem == nil)
 
                 Button("Next Photo") {
                     viewModel.selectNextItem()
                 }
                 .keyboardShortcut(.rightArrow, modifiers: [.command])
-                .disabled(viewModel.selectedItemIndex == nil || viewModel.selectedItemIndex == viewModel.items.count - 1)
+                .disabled(viewModel.selectedItem == nil)
+
+                Divider()
+
+                Button(viewModel.isComparingSplit ? "Hide Before / After Split" : "Before / After Split") {
+                    viewModel.isComparingSplit.toggle()
+                    if viewModel.isComparingSplit { viewModel.isCropping = false }
+                }
+                .keyboardShortcut("\\", modifiers: [])
+                .disabled(viewModel.selectedItem == nil)
+
+                Divider()
+
+                Button("Copy Edits") {
+                    viewModel.copyEditsFromSelected()
+                }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(viewModel.selectedItem == nil)
+
+                Button("Paste Edits") {
+                    viewModel.pasteEditsToSelected()
+                }
+                .keyboardShortcut("v", modifiers: [.command, .option])
+                .disabled(viewModel.copiedEdits == nil || viewModel.selectedItem == nil)
+
+                Button("Paste Edits to All Photos") {
+                    viewModel.pasteEditsToAllPhotos()
+                }
+                .disabled(viewModel.copiedEdits == nil || viewModel.items.isEmpty)
+
+                Divider()
+
+                Button("Toggle Pick Flag") {
+                    viewModel.togglePick()
+                }
+                .keyboardShortcut("p", modifiers: [.command, .option])
+                .disabled(viewModel.selectedItem == nil)
+
+                Menu("Rate Photo") {
+                    Button("Clear Rating") { viewModel.setRating(0) }
+                        .keyboardShortcut("0", modifiers: [.command])
+                    Button("★☆☆☆☆") { viewModel.setRating(1) }
+                        .keyboardShortcut("1", modifiers: [.command])
+                    Button("★★☆☆☆") { viewModel.setRating(2) }
+                        .keyboardShortcut("2", modifiers: [.command])
+                    Button("★★★☆☆") { viewModel.setRating(3) }
+                        .keyboardShortcut("3", modifiers: [.command])
+                    Button("★★★★☆") { viewModel.setRating(4) }
+                        .keyboardShortcut("4", modifiers: [.command])
+                    Button("★★★★★") { viewModel.setRating(5) }
+                        .keyboardShortcut("5", modifiers: [.command])
+                }
+                .disabled(viewModel.selectedItem == nil)
 
                 Divider()
 
@@ -152,6 +218,11 @@ struct PhotoBatchStampApp: App {
                 }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .disabled(viewModel.selectedItem == nil || viewModel.isRunningAutoCrop)
+
+                Button("AI Auto-Crop All Photos") {
+                    viewModel.runAIAutoCropAll()
+                }
+                .disabled(viewModel.items.isEmpty || viewModel.isRunningAutoCrop)
 
                 Divider()
 

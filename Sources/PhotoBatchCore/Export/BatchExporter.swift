@@ -42,6 +42,52 @@ public enum ExportFormat: String, Codable, CaseIterable, Equatable, Hashable, Se
     }
 }
 
+/// Social & print export sizing/matting presets.
+public enum ExportSizingPreset: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    /// Keep the full stamped resolution untouched.
+    case original
+    /// Fit stamped image onto a `1080×1350` (`4:5`) Instagram portrait mat without cropping borders.
+    case instagramPortrait4x5
+    /// Fit stamped image onto a `1080×1080` (`1:1`) square gallery mat.
+    case instagramSquare1x1
+    /// Fit stamped image onto a `1080×1920` (`9:16`) story mat.
+    case story9x16
+    /// Downscale proportionally so the long edge is at most `2048px`.
+    case webLongEdge2048
+    /// Downscale proportionally so the long edge is at most `3840px` (4K / print).
+    case print4K
+
+    public var displayName: String {
+        switch self {
+        case .original: return "Original Size"
+        case .instagramPortrait4x5: return "Instagram 4:5 (1080×1350)"
+        case .instagramSquare1x1: return "Square 1:1 (1080×1080)"
+        case .story9x16: return "Story 9:16 (1080×1920)"
+        case .webLongEdge2048: return "Web (2048px)"
+        case .print4K: return "4K / Print (3840px)"
+        }
+    }
+
+    /// Fixed matted canvas size for social aspect presets, or `nil` for proportional scaling/original.
+    public var mattedCanvasSize: CGSize? {
+        switch self {
+        case .instagramPortrait4x5: return CGSize(width: 1080, height: 1350)
+        case .instagramSquare1x1: return CGSize(width: 1080, height: 1080)
+        case .story9x16: return CGSize(width: 1080, height: 1920)
+        case .original, .webLongEdge2048, .print4K: return nil
+        }
+    }
+
+    /// Maximum long-edge pixels for proportional downscale presets.
+    public var maxLongEdge: CGFloat? {
+        switch self {
+        case .webLongEdge2048: return 2048
+        case .print4K: return 3840
+        case .original, .instagramPortrait4x5, .instagramSquare1x1, .story9x16: return nil
+        }
+    }
+}
+
 /// Configuration for exporting stamped images to disk.
 public struct ExportOptions: Codable, Equatable, Hashable, Sendable {
     /// Output image encoding format.
@@ -54,19 +100,27 @@ public struct ExportOptions: Codable, Equatable, Hashable, Sendable {
     public var preserveExifMetadata: Bool
     /// Overwrites an existing file at the destination path when `true`; otherwise appends a numeric suffix.
     public var overwriteExisting: Bool
+    /// Optional social/print resize or aspect-ratio gallery mat preset.
+    public var sizingPreset: ExportSizingPreset
+    /// Mat fill color used for fixed-aspect social presets (e.g. `#FFFFFF` or `#141414`).
+    public var matBackgroundHex: String
 
     public init(
         format: ExportFormat = .jpeg,
         quality: Double = 0.92,
         filenameSuffix: String = "_stamped",
         preserveExifMetadata: Bool = true,
-        overwriteExisting: Bool = false
+        overwriteExisting: Bool = false,
+        sizingPreset: ExportSizingPreset = .original,
+        matBackgroundHex: String = "#FFFFFF"
     ) {
         self.format = format
         self.quality = quality
         self.filenameSuffix = filenameSuffix
         self.preserveExifMetadata = preserveExifMetadata
         self.overwriteExisting = overwriteExisting
+        self.sizingPreset = sizingPreset
+        self.matBackgroundHex = matBackgroundHex
     }
 }
 
@@ -217,7 +271,8 @@ public final class BatchExporter: Sendable {
         preset: BatchEditPreset,
         options: ExportOptions
     ) throws -> URL {
-        let cgImage = try compositor.processImage(at: sourceURL, preset: preset)
+        let rawCGImage = try compositor.processImage(at: sourceURL, preset: preset)
+        let cgImage = applyExportSizing(to: rawCGImage, options: options)
 
         var destinationProperties: [CFString: Any] = [:]
         if options.format.supportsLossyQuality {
@@ -464,5 +519,82 @@ public final class BatchExporter: Sendable {
             preserved[kCGImagePropertyTIFFDictionary] = tiff
         }
         return preserved
+    }
+
+    /// Resizes or fits `image` onto a social/print mat according to `options.sizingPreset`.
+    public func applyExportSizing(to image: CGImage, options: ExportOptions) -> CGImage {
+        switch options.sizingPreset {
+        case .original:
+            return image
+
+        case .instagramPortrait4x5, .instagramSquare1x1, .story9x16:
+            guard let targetSize = options.sizingPreset.mattedCanvasSize else { return image }
+            let targetW = Int(targetSize.width)
+            let targetH = Int(targetSize.height)
+            let srcW = CGFloat(image.width)
+            let srcH = CGFloat(image.height)
+            guard srcW > 0, srcH > 0 else { return image }
+
+            // Subtle breathing margin (4%) so Polaroid frames sit cleanly on the gallery mat.
+            let innerMargin = min(targetSize.width, targetSize.height) * 0.04
+            let availW = targetSize.width - innerMargin * 2
+            let availH = targetSize.height - innerMargin * 2
+            let scale = min(availW / srcW, availH / srcH)
+            let drawW = (srcW * scale).rounded()
+            let drawH = (srcH * scale).rounded()
+            let drawRect = CGRect(
+                x: ((targetSize.width - drawW) / 2.0).rounded(),
+                y: ((targetSize.height - drawH) / 2.0).rounded(),
+                width: drawW,
+                height: drawH
+            )
+
+            let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil,
+                width: targetW,
+                height: targetH,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                return image
+            }
+
+            let matColor = ColorHexParser.parse(options.matBackgroundHex, fallback: .white)
+            ctx.setFillColor(matColor.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            ctx.interpolationQuality = .high
+            ctx.draw(image, in: drawRect)
+            return ctx.makeImage() ?? image
+
+        case .webLongEdge2048, .print4K:
+            guard let maxEdge = options.sizingPreset.maxLongEdge else { return image }
+            let srcW = CGFloat(image.width)
+            let srcH = CGFloat(image.height)
+            let longEdge = max(srcW, srcH)
+            guard longEdge > maxEdge, longEdge > 0 else { return image }
+
+            let scale = maxEdge / longEdge
+            let targetW = max(1, Int((srcW * scale).rounded()))
+            let targetH = max(1, Int((srcH * scale).rounded()))
+            let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil,
+                width: targetW,
+                height: targetH,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                return image
+            }
+
+            ctx.interpolationQuality = .high
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+            return ctx.makeImage() ?? image
+        }
     }
 }

@@ -17,11 +17,15 @@ final class BatchEditPresetTests: XCTestCase {
             ),
             filmFilter: .portra400,
             filmFilterIntensity: 0.75,
+            filmGrainAmount: 0.45,
             fontName: "Menlo-Bold",
             fontSizeRatio: 0.04,
             exifItemSpacing: 1.8,
             lowercaseISO: false,
             showShutterUnit: true,
+            showCameraModel: true,
+            showFocalLength: true,
+            showLensModel: true,
             textColorHex: "#F0E6D2CC",
             captionText: "Saigon Morning",
             showCaptureDate: true,
@@ -145,5 +149,42 @@ final class BatchEditPresetTests: XCTestCase {
         XCTAssertEqual(clamped.width, 1.0, accuracy: 0.0001)
         XCTAssertEqual(clamped.y, 0.5, accuracy: 0.0001)
         XCTAssertEqual(clamped.height, 0.5, accuracy: 0.0001)
+    }
+
+    func testPresetStoreSaveLoadExportImportAndDelete() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PresetStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeDir = tempDir.appendingPathComponent("store", isDirectory: true)
+        let exportDir = tempDir.appendingPathComponent("exports", isDirectory: true)
+        let store = PresetStore(directoryURL: storeDir)
+        XCTAssertTrue(store.loadAll().isEmpty)
+
+        var custom = BatchEditPreset.polaroidClassic
+        custom.filmFilter = .kodakGold200
+        custom.showCameraModel = true
+        custom.showFocalLength = true
+
+        let saved = SavedPreset(name: "Street Gold 200", preset: custom)
+        try store.save(saved)
+
+        let loaded = store.loadAll()
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded.first?.name, "Street Gold 200")
+        XCTAssertEqual(loaded.first?.preset, custom)
+
+        // Export and re-import as a fresh preset
+        let sharedURL = exportDir.appendingPathComponent("shared_export.json")
+        try store.exportPreset(saved, to: sharedURL)
+        let imported = try store.importPreset(from: sharedURL)
+        XCTAssertEqual(imported.name, "Street Gold 200")
+        XCTAssertEqual(imported.preset, custom)
+        XCTAssertNotEqual(imported.id, saved.id)
+        XCTAssertEqual(store.loadAll().count, 2)
+
+        // Delete original
+        try store.delete(id: saved.id)
+        XCTAssertEqual(store.loadAll().count, 1)
     }
 }

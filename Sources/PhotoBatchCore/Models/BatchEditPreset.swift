@@ -183,6 +183,8 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
     public var filmFilter: FilmStyleFilter
     /// Blending strength for `filmFilter` (`0.0...1.0`).
     public var filmFilterIntensity: Double
+    /// Optional explicit film grain amount (`0.0...1.0`). When `nil`, uses the selected film stock's natural default.
+    public var filmGrainAmount: Double?
 
     // MARK: - Typography & EXIF Styling
     /// PostScript or family font name (falls back safely to system font when unavailable).
@@ -195,6 +197,12 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
     public var lowercaseISO: Bool
     /// Appends `s` to shutter speed (`1/400s`) when `true`, or omits it (`1/400`) when `false`.
     public var showShutterUnit: Bool
+    /// Includes camera model (e.g. `Leica Q3`) in the EXIF data strip when available.
+    public var showCameraModel: Bool
+    /// Includes focal length (e.g. `35mm`) in the EXIF data strip when available.
+    public var showFocalLength: Bool
+    /// Includes lens model in the EXIF data strip when available.
+    public var showLensModel: Bool
     /// Stamp text color in hex (`#RRGGBB` or `#RRGGBBAA`).
     public var textColorHex: String
 
@@ -220,11 +228,15 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         tonalAdjustments: TonalAdjustments = .neutral,
         filmFilter: FilmStyleFilter = .none,
         filmFilterIntensity: Double = 1.0,
+        filmGrainAmount: Double? = nil,
         fontName: String = "Menlo-Regular",
         fontSizeRatio: CGFloat = 0.030,
         exifItemSpacing: CGFloat = 1.8,
         lowercaseISO: Bool = false,
         showShutterUnit: Bool = false,
+        showCameraModel: Bool = false,
+        showFocalLength: Bool = false,
+        showLensModel: Bool = false,
         textColorHex: String = "#000000",
         captionText: String? = nil,
         showCaptureDate: Bool = false,
@@ -239,11 +251,15 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         self.tonalAdjustments = tonalAdjustments
         self.filmFilter = filmFilter
         self.filmFilterIntensity = filmFilterIntensity
+        self.filmGrainAmount = filmGrainAmount
         self.fontName = fontName
         self.fontSizeRatio = fontSizeRatio
         self.exifItemSpacing = exifItemSpacing
         self.lowercaseISO = lowercaseISO
         self.showShutterUnit = showShutterUnit
+        self.showCameraModel = showCameraModel
+        self.showFocalLength = showFocalLength
+        self.showLensModel = showLensModel
         self.textColorHex = textColorHex
         self.captionText = captionText
         self.showCaptureDate = showCaptureDate

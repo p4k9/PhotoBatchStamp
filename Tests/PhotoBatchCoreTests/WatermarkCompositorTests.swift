@@ -368,6 +368,34 @@ final class WatermarkCompositorTests: XCTestCase {
         }
     }
 
+    func testIndependentFilmGrainOverrideAndHistogramCalculator() throws {
+        let gray = TestImageFactory.makeSolidImage(width: 200, height: 160, red: 0.5, green: 0.5, blue: 0.5)
+
+        // Independent grain works even when filmFilter == .none
+        var grainOnly = BatchEditPreset.burnedInOptical
+        grainOnly.filmFilter = .none
+        grainOnly.filmGrainAmount = 0.85
+        let grainyImage = try compositor.renderCGImage(from: gray, metadata: .empty, preset: grainOnly)
+        XCTAssertGreaterThan(
+            TestImageFactory.countDifferingPixels(between: gray, and: grainyImage, channelThreshold: 1),
+            100,
+            "Explicit filmGrainAmount should add visible analog grain even with .none filter"
+        )
+
+        // HistogramCalculator produces 64-bin normalized RGB + luminance histogram
+        let redImg = TestImageFactory.makeSolidImage(width: 120, height: 120, red: 0.9, green: 0.1, blue: 0.1)
+        let histogram = HistogramCalculator().compute(for: CIImage(cgImage: redImg), binCount: 64)
+        XCTAssertEqual(histogram.binCount, 64)
+        XCTAssertEqual(histogram.red.count, 64)
+        XCTAssertEqual(histogram.green.count, 64)
+        XCTAssertEqual(histogram.blue.count, 64)
+
+        let upperRedSum = histogram.red[48..<64].reduce(0, +)
+        let lowerBlueSum = histogram.blue[0..<16].reduce(0, +)
+        XCTAssertGreaterThan(upperRedSum, 0.5, "Bright red image should concentrate red histogram energy in upper bins")
+        XCTAssertGreaterThan(lowerBlueSum, 0.5, "Low blue channel should concentrate blue histogram energy in lower bins")
+    }
+
     func testRotationDeltasTonalAdjustmentsAndFontFallback() throws {
         let source = TestImageFactory.makeSolidImage(width: 600, height: 400, red: 0.3, green: 0.3, blue: 0.3)
 

@@ -13,11 +13,13 @@ import UniformTypeIdentifiers
 final class PhotoBatchViewModel {
     // MARK: - Core State
     var items: [PhotoItem] = []
+    var filmstripFilter: FilmstripFilter = .all
     var selectedItemID: UUID? {
         didSet {
             if selectedItemID != oldValue {
                 isCropping = false
                 uncroppedPreviewImage = nil
+                originalPreviewImage = nil
                 syncDraftCropFromSelected()
                 schedulePreviewRender(immediate: true)
             }
@@ -27,25 +29,48 @@ final class PhotoBatchViewModel {
     var preset: BatchEditPreset = .polaroidClassic {
         didSet {
             if preset != oldValue {
+                if !isApplyingHistory {
+                    recordPresetUndoCheckpoint(previousPreset: oldValue)
+                }
                 schedulePreviewRender(immediate: false)
             }
         }
     }
 
     var exportOptions: ExportOptions = ExportOptions()
+    var exportPickedOnly: Bool = false
 
-    // MARK: - Preview State
+    // MARK: - Preview & Comparison State
     var previewImage: NSImage?
+    var originalPreviewImage: NSImage?
     var uncroppedPreviewImage: NSImage?
+    var previewHistogram: ImageHistogram = .empty
     var previewResolvedBlendMode: OpticalBlendMode?
     var previewOutputDimensions: CGSize?
     var isRenderingPreview: Bool = false
+    var isComparingSplit: Bool = false
+    var splitPosition: Double = 0.5
+    var isPeekingOriginal: Bool = false
 
     // MARK: - Cropping State
     var isCropping: Bool = false
     var cropAspectRatio: CropAspectRatio = .original
     var draftCropRect: NormalizedCropRect = .full
     var isRunningAutoCrop: Bool = false
+    var batchAutoCropProgress: String?
+
+    // MARK: - Saved Presets & Copy/Paste State
+    var savedPresets: [SavedPreset] = []
+    var copiedEdits: CopiedEdits?
+
+    // MARK: - Undo / Redo State
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+    private var undoStack: [EditSnapshot] = []
+    private var redoStack: [EditSnapshot] = []
+    @ObservationIgnored private var isApplyingHistory: Bool = false
+    @ObservationIgnored private var lastCoalescedPresetChangeTime: Date = .distantPast
+    private let maxUndoSteps = 50
 
     // MARK: - Export State
     var isExporting: Bool = false
@@ -59,15 +84,27 @@ final class PhotoBatchViewModel {
 
     // MARK: - Internals
     @ObservationIgnored private let compositor = WatermarkCompositor()
+    @ObservationIgnored private let histogramCalculator = HistogramCalculator()
     @ObservationIgnored private let autoCropper = AIAutoCropper()
     @ObservationIgnored private let adjustmentPipeline = ImageAdjustmentPipeline()
     @ObservationIgnored private let exporter = BatchExporter()
+    @ObservationIgnored private let presetStore = PresetStore()
     @ObservationIgnored private let exifReader = ExifReader()
     @ObservationIgnored private let formatter = ExifFormatter()
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var autoCropTask: Task<Void, Never>?
     @ObservationIgnored private var exportTask: Task<Void, Never>?
     @ObservationIgnored private var cachedPreviewSource: (url: URL, image: CIImage)?
+
+    struct CopiedEdits: Equatable {
+        let preset: BatchEditPreset
+        let perPhoto: PerPhotoEdits
+    }
+
+    private struct EditSnapshot: Equatable {
+        let preset: BatchEditPreset
+        let perPhotoMap: [UUID: PerPhotoEdits]
+    }
 
     nonisolated static let supportedExtensions: Set<String> = [
         "jpg", "jpeg", "png", "heic", "heif", "tif", "tiff",
@@ -101,9 +138,36 @@ final class PhotoBatchViewModel {
         let families = NSFontManager.shared.availableFontFamilies.sorted()
         let curatedSet = Set(self.curatedFonts)
         self.allSystemFonts = families.filter { !curatedSet.contains($0) }
+        self.savedPresets = presetStore.loadAll()
     }
 
-    // MARK: - Computed Helpers
+    // MARK: - Computed Helpers & Filtering
+
+    var filteredItems: [PhotoItem] {
+        switch filmstripFilter {
+        case .all:
+            return items
+        case .picked:
+            return items.filter(\.isPicked)
+        case .rated:
+            return items.filter { $0.rating > 0 }
+        }
+    }
+
+    var pickedCount: Int {
+        items.filter(\.isPicked).count
+    }
+
+    var ratedCount: Int {
+        items.filter { $0.rating > 0 }.count
+    }
+
+    var itemsToExport: [PhotoItem] {
+        if exportPickedOnly && pickedCount > 0 {
+            return items.filter(\.isPicked)
+        }
+        return items
+    }
 
     var selectedItem: PhotoItem? {
         guard let selectedItemID else { return nil }
@@ -141,7 +205,6 @@ final class PhotoBatchViewModel {
         return preset.customDateOverride != nil
     }
 
-    /// Date presented in the SwiftUI `DatePicker` (converted from UTC EXIF wall-clock date to local calendar).
     var selectedPhotoPickerDate: Date {
         let effectiveUTC = selectedItem?.perPhotoDateOverride
             ?? preset.customDateOverride
@@ -150,6 +213,13 @@ final class PhotoBatchViewModel {
             return Self.localDate(fromUTCDate: effectiveUTC)
         }
         return Date()
+    }
+
+    var effectiveGrainAmount: Double {
+        if let explicit = preset.filmGrainAmount {
+            return explicit
+        }
+        return FilmFilterProcessor.defaultGrainAmount(for: preset.filmFilter) * preset.filmFilterIntensity
     }
 
     var selectedPhotoHasCrop: Bool {
@@ -162,6 +232,7 @@ final class PhotoBatchViewModel {
         if !preset.rotation.isIdentity
             || !preset.tonalAdjustments.isIdentity
             || preset.filmFilter != .none
+            || preset.filmGrainAmount != nil
             || preset.customDateOverride != nil {
             return true
         }
@@ -177,6 +248,14 @@ final class PhotoBatchViewModel {
             }
         }
         return false
+    }
+
+    var shouldWarnDarkInkOnLightBlend: Bool {
+        guard preset.placement == .burnedIn else { return false }
+        let mode = preset.burnedIn.blendMode
+        guard mode == .screen || mode == .addition else { return false }
+        let color = ColorHexParser.parse(preset.textColorHex, fallback: .charcoal)
+        return color.relativeLuminance < 0.25
     }
 
     func effectivePreset(for item: PhotoItem) -> BatchEditPreset {
@@ -197,7 +276,184 @@ final class PhotoBatchViewModel {
         return effective
     }
 
-    // MARK: - Cropping & AI Auto-Crop
+    // MARK: - Undo / Redo Engine
+
+    private func currentSnapshot(using overridePreset: BatchEditPreset? = nil) -> EditSnapshot {
+        var map: [UUID: PerPhotoEdits] = [:]
+        map.reserveCapacity(items.count)
+        for item in items {
+            map[item.id] = item.perPhotoEdits
+        }
+        return EditSnapshot(preset: overridePreset ?? preset, perPhotoMap: map)
+    }
+
+    private func pushUndoCheckpoint(using overridePreset: BatchEditPreset? = nil) {
+        guard !isApplyingHistory else { return }
+        let snapshot = currentSnapshot(using: overridePreset)
+        if undoStack.last != snapshot {
+            undoStack.append(snapshot)
+            if undoStack.count > maxUndoSteps {
+                undoStack.removeFirst(undoStack.count - maxUndoSteps)
+            }
+        }
+        redoStack.removeAll()
+    }
+
+    private func recordPresetUndoCheckpoint(previousPreset: BatchEditPreset) {
+        let now = Date()
+        if now.timeIntervalSince(lastCoalescedPresetChangeTime) > 0.45 {
+            pushUndoCheckpoint(using: previousPreset)
+        }
+        lastCoalescedPresetChangeTime = now
+    }
+
+    func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        let current = currentSnapshot()
+        redoStack.append(current)
+        applySnapshot(previous)
+        statusBanner = "Undid last edit."
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        let current = currentSnapshot()
+        undoStack.append(current)
+        applySnapshot(next)
+        statusBanner = "Redid edit."
+    }
+
+    private func applySnapshot(_ snapshot: EditSnapshot) {
+        isApplyingHistory = true
+        preset = snapshot.preset
+        for idx in items.indices {
+            if let savedEdits = snapshot.perPhotoMap[items[idx].id] {
+                items[idx].perPhotoEdits = savedEdits
+            }
+        }
+        isApplyingHistory = false
+        syncDraftCropFromSelected()
+        schedulePreviewRender(immediate: true)
+    }
+
+    // MARK: - Copy / Paste Edits
+
+    func copyEditsFromSelected() {
+        guard let item = selectedItem else { return }
+        copiedEdits = CopiedEdits(preset: preset, perPhoto: item.perPhotoEdits)
+        statusBanner = "Copied edits from \(item.filename)."
+    }
+
+    func pasteEditsToSelected() {
+        guard let copied = copiedEdits, let idx = selectedItemIndex else { return }
+        pushUndoCheckpoint()
+        isApplyingHistory = true
+        preset = copied.preset
+        items[idx].perPhotoEdits = copied.perPhoto
+        isApplyingHistory = false
+        syncDraftCropFromSelected()
+        schedulePreviewRender(immediate: true)
+        statusBanner = "Pasted edits onto \(items[idx].filename)."
+    }
+
+    func pasteEditsToAllPhotos() {
+        guard let copied = copiedEdits, !items.isEmpty else { return }
+        pushUndoCheckpoint()
+        isApplyingHistory = true
+        preset = copied.preset
+        for idx in items.indices {
+            items[idx].perPhotoEdits = copied.perPhoto
+        }
+        isApplyingHistory = false
+        syncDraftCropFromSelected()
+        schedulePreviewRender(immediate: true)
+        statusBanner = "Pasted edits to all \(items.count) photos."
+    }
+
+    // MARK: - Pick Flags & Star Ratings
+
+    func togglePick(for itemID: UUID? = nil) {
+        let targetID = itemID ?? selectedItemID
+        guard let targetID, let idx = items.firstIndex(where: { $0.id == targetID }) else { return }
+        items[idx].isPicked.toggle()
+        if pickedCount == 0 {
+            exportPickedOnly = false
+        }
+    }
+
+    func setRating(_ rating: Int, for itemID: UUID? = nil) {
+        let targetID = itemID ?? selectedItemID
+        guard let targetID, let idx = items.firstIndex(where: { $0.id == targetID }) else { return }
+        let clamped = max(0, min(5, rating))
+        items[idx].rating = (items[idx].rating == clamped && clamped > 0) ? 0 : clamped
+    }
+
+    // MARK: - Saved Custom Presets
+
+    func saveCurrentPreset(named rawName: String) {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let saved = SavedPreset(name: trimmed, preset: preset)
+        do {
+            try presetStore.save(saved)
+            savedPresets = presetStore.loadAll()
+            statusBanner = "Saved preset \"\(trimmed)\"."
+        } catch {
+            statusBanner = "Failed to save preset: \(error.localizedDescription)"
+        }
+    }
+
+    func applySavedPreset(_ saved: SavedPreset) {
+        pushUndoCheckpoint()
+        isApplyingHistory = true
+        preset = saved.preset
+        isApplyingHistory = false
+        syncDraftCropFromSelected()
+        schedulePreviewRender(immediate: true)
+        statusBanner = "Applied preset \"\(saved.name)\"."
+    }
+
+    func deleteSavedPreset(_ saved: SavedPreset) {
+        do {
+            try presetStore.delete(id: saved.id)
+            savedPresets = presetStore.loadAll()
+            statusBanner = "Deleted preset \"\(saved.name)\"."
+        } catch {
+            statusBanner = "Failed to delete preset: \(error.localizedDescription)"
+        }
+    }
+
+    func exportSavedPreset(_ saved: SavedPreset) {
+        let panel = NSSavePanel()
+        panel.title = "Export Preset JSON"
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "\(saved.name).json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try presetStore.exportPreset(saved, to: url)
+            statusBanner = "Exported preset to \(url.lastPathComponent)."
+        } catch {
+            statusBanner = "Export failed: \(error.localizedDescription)"
+        }
+    }
+
+    func importPresetFromPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Import Preset JSON"
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let imported = try presetStore.importPreset(from: url)
+            savedPresets = presetStore.loadAll()
+            applySavedPreset(imported)
+            statusBanner = "Imported preset \"\(imported.name)\"."
+        } catch {
+            statusBanner = "Import failed: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Cropping & AI Auto-Crop (Single + Batch)
 
     func syncDraftCropFromSelected() {
         if let item = selectedItem {
@@ -212,6 +468,7 @@ final class PhotoBatchViewModel {
         if isCropping {
             applyDraftCrop()
         } else {
+            isComparingSplit = false
             syncDraftCropFromSelected()
             isCropping = true
             schedulePreviewRender(immediate: true)
@@ -223,6 +480,7 @@ final class PhotoBatchViewModel {
             isCropping = false
             return
         }
+        pushUndoCheckpoint()
         let cleaned = draftCropRect.clamped()
         items[idx].perPhotoCrop = cleaned.isFullImage ? nil : cleaned
         isCropping = false
@@ -237,8 +495,11 @@ final class PhotoBatchViewModel {
 
     func clearSelectedPhotoCrop() {
         guard let idx = selectedItemIndex else { return }
+        pushUndoCheckpoint()
         items[idx].perPhotoCrop = nil
+        isApplyingHistory = true
         preset.crop = nil
+        isApplyingHistory = false
         draftCropRect = .full
         schedulePreviewRender(immediate: true)
     }
@@ -273,14 +534,14 @@ final class PhotoBatchViewModel {
         let snapped = NormalizedCropRect(x: normX, y: normY, width: normW, height: normH).clamped()
         draftCropRect = snapped
 
-        // If the user already has a crop applied outside Crop Mode, update it live so the picker gives immediate feedback.
         if !isCropping, selectedPhotoHasCrop, let idx = selectedItemIndex {
+            pushUndoCheckpoint()
             items[idx].perPhotoCrop = snapped.isFullImage ? nil : snapped
             schedulePreviewRender(immediate: true)
         }
     }
 
-    /// Uses Apple Vision on-device AI saliency & face detection to crop the selected photo to the best framing.
+    /// Runs Vision AI Auto-Crop on the currently selected photo.
     func runAIAutoCrop() {
         guard let idx = selectedItemIndex else { return }
         let item = items[idx]
@@ -296,6 +557,7 @@ final class PhotoBatchViewModel {
 
         autoCropTask?.cancel()
         isRunningAutoCrop = true
+        batchAutoCropProgress = nil
         statusBanner = "Analyzing composition with Vision AI…"
 
         autoCropTask = Task {
@@ -325,6 +587,7 @@ final class PhotoBatchViewModel {
 
             self.draftCropRect = result.cropRect
             if !self.isCropping {
+                self.pushUndoCheckpoint()
                 self.items[currentIdx].perPhotoCrop = result.cropRect.isFullImage ? nil : result.cropRect
                 self.schedulePreviewRender(immediate: true)
             }
@@ -341,10 +604,62 @@ final class PhotoBatchViewModel {
         }
     }
 
+    /// Runs Vision AI Auto-Crop across all photos in the batch queue.
+    func runAIAutoCropAll() {
+        guard !items.isEmpty, !isRunningAutoCrop else { return }
+        pushUndoCheckpoint()
+        autoCropTask?.cancel()
+
+        let targets: [(id: UUID, url: URL, rotation: RotationDelta)] = items.map { item in
+            (
+                item.id,
+                item.url,
+                RotationDelta(
+                    quarterTurns: preset.rotation.quarterTurns + item.perPhotoQuarterTurns,
+                    fineDegrees: preset.rotation.fineDegrees
+                )
+            )
+        }
+        let targetAspect = cropAspectRatio
+        let cropper = self.autoCropper
+        let total = targets.count
+
+        isRunningAutoCrop = true
+        batchAutoCropProgress = "0 / \(total)"
+        statusBanner = "AI Auto-Cropping \(total) photos…"
+
+        autoCropTask = Task {
+            var completed = 0
+            for target in targets {
+                guard !Task.isCancelled else { break }
+                let result: AutoCropResult? = await Task.detached(priority: .userInitiated) {
+                    guard let cg = Self.loadDownscaledCGImage(for: target.url, maxPixelSize: 1200) else {
+                        return nil
+                    }
+                    return cropper.suggestCrop(for: CIImage(cgImage: cg), rotation: target.rotation, aspectRatio: targetAspect)
+                }.value
+
+                guard !Task.isCancelled else { break }
+                completed += 1
+                self.batchAutoCropProgress = "\(completed) / \(total)"
+                if let result, let idx = self.items.firstIndex(where: { $0.id == target.id }) {
+                    self.items[idx].perPhotoCrop = result.cropRect.isFullImage ? nil : result.cropRect
+                }
+            }
+
+            self.isRunningAutoCrop = false
+            self.batchAutoCropProgress = nil
+            self.syncDraftCropFromSelected()
+            self.schedulePreviewRender(immediate: true)
+            self.statusBanner = "AI Auto-Crop completed for \(completed) photo\(completed == 1 ? "" : "s")."
+        }
+    }
+
     // MARK: - Per-Photo Overrides & Reset to Original
 
     func rotateSelectedPhoto(quarterTurnsDelta: Int) {
         guard let idx = selectedItemIndex else { return }
+        pushUndoCheckpoint()
         items[idx].perPhotoQuarterTurns += quarterTurnsDelta
         schedulePreviewRender(immediate: true)
     }
@@ -352,46 +667,50 @@ final class PhotoBatchViewModel {
     func setSelectedPhotoCaption(_ caption: String) {
         guard let idx = selectedItemIndex else { return }
         guard items[idx].perPhotoCaption != caption else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastCoalescedPresetChangeTime) > 0.6 {
+            pushUndoCheckpoint()
+        }
+        lastCoalescedPresetChangeTime = now
         items[idx].perPhotoCaption = caption
         schedulePreviewRender(immediate: false)
     }
 
     func setSelectedPhotoDateOverride(_ localDate: Date) {
+        pushUndoCheckpoint()
         let utcDate = Self.utcDate(fromLocalDate: localDate)
         if let idx = selectedItemIndex {
             items[idx].perPhotoDateOverride = utcDate
             schedulePreviewRender(immediate: true)
         } else {
+            isApplyingHistory = true
             preset.customDateOverride = utcDate
+            isApplyingHistory = false
+            schedulePreviewRender(immediate: true)
         }
     }
 
     func clearSelectedPhotoDateOverride() {
+        pushUndoCheckpoint()
         if let idx = selectedItemIndex {
             items[idx].perPhotoDateOverride = nil
         }
+        isApplyingHistory = true
         preset.customDateOverride = nil
+        isApplyingHistory = false
         schedulePreviewRender(immediate: true)
     }
 
-    func resetSelectedPhotoOverrides() {
-        guard let idx = selectedItemIndex else { return }
-        items[idx].perPhotoQuarterTurns = 0
-        items[idx].perPhotoCaption = ""
-        items[idx].perPhotoCrop = nil
-        items[idx].perPhotoDateOverride = nil
-        draftCropRect = .full
-        schedulePreviewRender(immediate: true)
-    }
-
-    /// Restores the currently selected photo back to its original uncropped, unrotated, unadjusted state.
     func resetSelectedPhotoToOriginal() {
+        pushUndoCheckpoint()
         isCropping = false
+        isApplyingHistory = true
         preset.rotation = .zero
         preset.crop = nil
         preset.tonalAdjustments = .neutral
         preset.filmFilter = .none
         preset.filmFilterIntensity = 1.0
+        preset.filmGrainAmount = nil
         preset.customDateOverride = nil
         if let idx = selectedItemIndex {
             items[idx].perPhotoQuarterTurns = 0
@@ -399,43 +718,34 @@ final class PhotoBatchViewModel {
             items[idx].perPhotoCaption = ""
             items[idx].perPhotoDateOverride = nil
         }
+        isApplyingHistory = false
         draftCropRect = .full
         statusBanner = "Restored photo to original."
         schedulePreviewRender(immediate: true)
     }
 
-    // MARK: - Presets & Resets
+    // MARK: - Style Presets
 
-    /// Applies the visual stamp style of a built-in preset while preserving the user's
-    /// current crop, rotation, tonal adjustments, film filter, caption, and EXIF date settings.
     func applyPreset(_ stylePreset: BatchEditPreset) {
+        pushUndoCheckpoint()
         var updated = stylePreset
         updated.rotation = preset.rotation
         updated.crop = preset.crop
         updated.tonalAdjustments = preset.tonalAdjustments
         updated.filmFilter = preset.filmFilter
         updated.filmFilterIntensity = preset.filmFilterIntensity
+        updated.filmGrainAmount = preset.filmGrainAmount
         updated.captionText = preset.captionText
         updated.showCaptureDate = preset.showCaptureDate
         updated.customDateOverride = preset.customDateOverride
         updated.dateFormatStyle = preset.dateFormatStyle
+        updated.showCameraModel = preset.showCameraModel
+        updated.showFocalLength = preset.showFocalLength
+        updated.showLensModel = preset.showLensModel
+        isApplyingHistory = true
         preset = updated
-    }
-
-    var shouldWarnDarkInkOnLightBlend: Bool {
-        guard preset.placement == .burnedIn else { return false }
-        let mode = preset.burnedIn.blendMode
-        guard mode == .screen || mode == .addition else { return false }
-        let color = ColorHexParser.parse(preset.textColorHex, fallback: .charcoal)
-        return color.relativeLuminance < 0.25
-    }
-
-    func resetTonalAndRotation() {
-        preset.rotation = .zero
-        preset.crop = nil
-        preset.tonalAdjustments = .neutral
-        preset.filmFilter = .none
-        preset.filmFilterIntensity = 1.0
+        isApplyingHistory = false
+        schedulePreviewRender(immediate: true)
     }
 
     // MARK: - Color <-> Hex Bindings
@@ -457,7 +767,7 @@ final class PhotoBatchViewModel {
         return String(format: "#%02X%02X%02X", r, g, b)
     }
 
-    // MARK: - Importing Photos
+    // MARK: - Importing & Navigation
 
     func presentImportPanel() {
         let panel = NSOpenPanel()
@@ -519,7 +829,9 @@ final class PhotoBatchViewModel {
             if items.isEmpty {
                 selectedItemID = nil
                 previewImage = nil
+                originalPreviewImage = nil
                 uncroppedPreviewImage = nil
+                previewHistogram = .empty
                 previewResolvedBlendMode = nil
                 previewOutputDimensions = nil
             } else {
@@ -533,32 +845,45 @@ final class PhotoBatchViewModel {
         items.removeAll()
         selectedItemID = nil
         isCropping = false
+        isComparingSplit = false
         cachedPreviewSource = nil
         previewImage = nil
+        originalPreviewImage = nil
         uncroppedPreviewImage = nil
+        previewHistogram = .empty
         previewResolvedBlendMode = nil
         previewOutputDimensions = nil
         lastExportSummary = nil
         statusBanner = nil
+        undoStack.removeAll()
+        redoStack.removeAll()
     }
 
     func selectNextItem() {
-        guard let idx = selectedItemIndex, idx + 1 < items.count else { return }
-        selectedItemID = items[idx + 1].id
+        let list = filteredItems
+        guard let currentID = selectedItemID,
+              let idx = list.firstIndex(where: { $0.id == currentID }),
+              idx + 1 < list.count else { return }
+        selectedItemID = list[idx + 1].id
     }
 
     func selectPreviousItem() {
-        guard let idx = selectedItemIndex, idx > 0 else { return }
-        selectedItemID = items[idx - 1].id
+        let list = filteredItems
+        guard let currentID = selectedItemID,
+              let idx = list.firstIndex(where: { $0.id == currentID }),
+              idx > 0 else { return }
+        selectedItemID = list[idx - 1].id
     }
 
-    // MARK: - Live Preview Rendering
+    // MARK: - Live Preview & Histogram Rendering
 
     func schedulePreviewRender(immediate: Bool) {
         previewTask?.cancel()
         guard let item = selectedItem else {
             previewImage = nil
+            originalPreviewImage = nil
             uncroppedPreviewImage = nil
+            previewHistogram = .empty
             previewResolvedBlendMode = nil
             previewOutputDimensions = nil
             isRenderingPreview = false
@@ -570,8 +895,10 @@ final class PhotoBatchViewModel {
         let exif = item.exif
         let cachedCI: CIImage? = (cachedPreviewSource?.url == url) ? cachedPreviewSource?.image : nil
         let compositor = self.compositor
+        let histogramCalc = self.histogramCalculator
         let pipeline = self.adjustmentPipeline
         let needsUncropped = self.isCropping
+        let needsOriginal = self.originalPreviewImage == nil
 
         isRenderingPreview = true
 
@@ -584,7 +911,9 @@ final class PhotoBatchViewModel {
             let rendered: (
                 sourceCI: CIImage,
                 cgImage: CGImage,
+                originalCG: CGImage?,
                 uncroppedCG: CGImage?,
+                histogram: ImageHistogram,
                 resolvedBlend: OpticalBlendMode?,
                 canvasSize: CGSize
             )? = await Task.detached(priority: .userInitiated) {
@@ -605,6 +934,20 @@ final class PhotoBatchViewModel {
                     return nil
                 }
 
+                let originalCG: CGImage? = needsOriginal ? compositor.renderCIImage(sourceCI) : nil
+
+                // Compute histogram on the adjusted photo pixels (excluding Polaroid border white margin).
+                let adjustedForHistogram = pipeline.apply(
+                    to: sourceCI,
+                    rotation: effective.rotation,
+                    crop: effective.crop,
+                    tonalAdjustments: effective.tonalAdjustments,
+                    filmFilter: effective.filmFilter,
+                    filmFilterIntensity: effective.filmFilterIntensity,
+                    filmGrainAmount: effective.filmGrainAmount
+                )
+                let histogram = histogramCalc.compute(for: adjustedForHistogram, binCount: 64)
+
                 var uncroppedCG: CGImage?
                 if needsUncropped {
                     let uncroppedCI = pipeline.apply(
@@ -613,12 +956,13 @@ final class PhotoBatchViewModel {
                         crop: nil,
                         tonalAdjustments: effective.tonalAdjustments,
                         filmFilter: effective.filmFilter,
-                        filmFilterIntensity: effective.filmFilterIntensity
+                        filmFilterIntensity: effective.filmFilterIntensity,
+                        filmGrainAmount: effective.filmGrainAmount
                     )
                     uncroppedCG = compositor.renderCIImage(uncroppedCI)
                 }
 
-                return (sourceCI, cg, uncroppedCG, compositeResult.resolvedBlendMode, compositeResult.geometry.canvasSize)
+                return (sourceCI, cg, originalCG, uncroppedCG, histogram, compositeResult.resolvedBlendMode, compositeResult.geometry.canvasSize)
             }.value
 
             guard !Task.isCancelled else { return }
@@ -630,12 +974,19 @@ final class PhotoBatchViewModel {
                     cgImage: rendered.cgImage,
                     size: NSSize(width: rendered.cgImage.width, height: rendered.cgImage.height)
                 )
+                if let originalCG = rendered.originalCG {
+                    self.originalPreviewImage = NSImage(
+                        cgImage: originalCG,
+                        size: NSSize(width: originalCG.width, height: originalCG.height)
+                    )
+                }
                 if let uncroppedCG = rendered.uncroppedCG {
                     self.uncroppedPreviewImage = NSImage(
                         cgImage: uncroppedCG,
                         size: NSSize(width: uncroppedCG.width, height: uncroppedCG.height)
                     )
                 }
+                self.previewHistogram = rendered.histogram
                 self.previewResolvedBlendMode = rendered.resolvedBlend
                 self.previewOutputDimensions = rendered.canvasSize
             }
@@ -713,11 +1064,12 @@ final class PhotoBatchViewModel {
     }
 
     func presentExportPanelAndRun() {
-        guard !items.isEmpty, !isExporting else { return }
+        let targets = itemsToExport
+        guard !targets.isEmpty, !isExporting else { return }
 
         let panel = NSOpenPanel()
         panel.title = "Choose Export Folder"
-        panel.message = "Select a destination folder for \(items.count) stamped photo\(items.count == 1 ? "" : "s")."
+        panel.message = "Select a destination folder for \(targets.count) stamped photo\(targets.count == 1 ? "" : "s")."
         panel.prompt = "Export Here"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -725,14 +1077,15 @@ final class PhotoBatchViewModel {
         panel.allowsMultipleSelection = false
 
         guard panel.runModal() == .OK, let outputDirectory = panel.url else { return }
-        startBatchExport(to: outputDirectory)
+        startBatchExport(items: targets, to: outputDirectory)
     }
 
-    func startBatchExport(to outputDirectory: URL) {
-        guard !items.isEmpty else { return }
+    func startBatchExport(items targetItems: [PhotoItem]? = nil, to outputDirectory: URL) {
+        let targets = targetItems ?? itemsToExport
+        guard !targets.isEmpty else { return }
         exportTask?.cancel()
 
-        let batchInputs: [BatchItemInput] = items.map { item in
+        let batchInputs: [BatchItemInput] = targets.map { item in
             BatchItemInput(
                 id: item.id,
                 sourceURL: item.url,
@@ -788,7 +1141,7 @@ final class PhotoBatchViewModel {
         }
     }
 
-    // MARK: - Non-Isolated ImageIO Helpers
+    // MARK: - Non-Isolated Helpers
 
     nonisolated private static func collectImageURLs(from inputURLs: [URL]) -> [URL] {
         var collected: [URL] = []

@@ -6,50 +6,83 @@ import Foundation
 public struct FilmFilterProcessor: Sendable {
     public init() {}
 
-    /// Applies `style` at `intensity` (`0.0...1.0`) to `image`, preserving its exact extent.
+    /// Default analog grain opacity for each film stock when no explicit override is set.
+    public static func defaultGrainAmount(for style: FilmStyleFilter) -> Double {
+        switch style {
+        case .none: return 0.0
+        case .ektachromeE100: return 0.20
+        case .kodakGold200: return 0.32
+        case .portra400: return 0.36
+        case .ultramax400: return 0.52
+        case .portra800: return 0.68
+        case .triX400: return 0.72
+        }
+    }
+
+    /// Applies `style` at `intensity` (`0.0...1.0`) and optional independent `grainOverride` (`0.0...1.0`) to `image`,
+    /// preserving its exact extent.
     public func apply(
         _ style: FilmStyleFilter,
         intensity: Double = 1.0,
+        grainOverride: Double? = nil,
         to image: CIImage
     ) -> CIImage {
         let clampedIntensity = max(0.0, min(1.0, intensity))
-        guard style != .none, clampedIntensity > 1e-4 else {
-            return image
-        }
-
         let extent = image.extent
-        let graded: CIImage
 
-        switch style {
-        case .none:
-            return image
-        case .kodakGold200:
-            graded = applyKodakGold200(to: image, extent: extent)
-        case .ultramax400:
-            graded = applyUltraMax400(to: image, extent: extent)
-        case .portra400:
-            graded = applyPortra400(to: image, extent: extent)
-        case .portra800:
-            graded = applyPortra800(to: image, extent: extent)
-        case .triX400:
-            graded = applyTriX400(to: image, extent: extent)
-        case .ektachromeE100:
-            graded = applyEktachromeE100(to: image, extent: extent)
+        var result = image
+
+        if style != .none, clampedIntensity > 1e-4 {
+            let graded: CIImage
+            switch style {
+            case .none:
+                graded = image
+            case .kodakGold200:
+                graded = applyKodakGold200(to: image)
+            case .ultramax400:
+                graded = applyUltraMax400(to: image)
+            case .portra400:
+                graded = applyPortra400(to: image)
+            case .portra800:
+                graded = applyPortra800(to: image)
+            case .triX400:
+                graded = applyTriX400(to: image)
+            case .ektachromeE100:
+                graded = applyEktachromeE100(to: image)
+            }
+
+            let croppedGraded = graded.cropped(to: extent)
+            if clampedIntensity >= 0.999 {
+                result = croppedGraded
+            } else {
+                result = blend(original: image, filtered: croppedGraded, intensity: clampedIntensity)
+                    .cropped(to: extent)
+            }
         }
 
-        let croppedGraded = graded.cropped(to: extent)
-        if clampedIntensity >= 0.999 {
-            return croppedGraded
+        // Apply independent grain: explicit override (0...1) or stock default scaled by filter intensity.
+        let effectiveGrainAmount: Double
+        if let grainOverride {
+            effectiveGrainAmount = max(0.0, min(1.0, grainOverride))
+        } else if style != .none {
+            effectiveGrainAmount = Self.defaultGrainAmount(for: style) * clampedIntensity
+        } else {
+            effectiveGrainAmount = 0.0
         }
 
-        return blend(original: image, filtered: croppedGraded, intensity: clampedIntensity)
-            .cropped(to: extent)
+        // Map user-friendly 0...1 slider onto tasteful optical grain opacity 0...0.11.
+        let grainOpacity = CGFloat(effectiveGrainAmount * 0.11)
+        if grainOpacity > 1e-4 {
+            result = applyFilmGrain(to: result, extent: extent, opacity: grainOpacity)
+        }
+
+        return result.cropped(to: extent)
     }
 
     // MARK: - Film Recipes
 
     /// Kodak Gold 200: warm golden highlights, sunny nostalgia, rich amber/yellows, gentle shadow warmth.
-    private func applyKodakGold200(to image: CIImage, extent: CGRect) -> CIImage {
+    private func applyKodakGold200(to image: CIImage) -> CIImage {
         var out = applyTemperatureAndTint(image, neutralTemp: 7250, neutralTint: -6)
         out = applyToneCurve(
             out,
@@ -64,13 +97,11 @@ public struct FilmFilterProcessor: Sendable {
             rScale: 1.05, gScale: 1.01, bScale: 0.91,
             rBias: 0.015, gBias: 0.008, bBias: -0.012
         )
-        out = applyColorControls(out, brightness: 0.01, contrast: 1.06, saturation: 1.12)
-        out = applyFilmGrain(to: out, extent: extent, opacity: 0.032)
-        return out
+        return applyColorControls(out, brightness: 0.01, contrast: 1.06, saturation: 1.12)
     }
 
-    /// Kodak UltraMax 400: punchy consumer 400-speed color, crisp blues & reds, higher contrast, medium grain.
-    private func applyUltraMax400(to image: CIImage, extent: CGRect) -> CIImage {
+    /// Kodak UltraMax 400: punchy consumer 400-speed color, crisp blues & reds, higher contrast.
+    private func applyUltraMax400(to image: CIImage) -> CIImage {
         var out = applyTemperatureAndTint(image, neutralTemp: 6700, neutralTint: 4)
         out = applyToneCurve(
             out,
@@ -85,13 +116,11 @@ public struct FilmFilterProcessor: Sendable {
             rScale: 1.05, gScale: 0.99, bScale: 1.04,
             rBias: 0.004, gBias: -0.004, bBias: 0.006
         )
-        out = applyColorControls(out, brightness: 0.0, contrast: 1.14, saturation: 1.22)
-        out = applyFilmGrain(to: out, extent: extent, opacity: 0.052)
-        return out
+        return applyColorControls(out, brightness: 0.0, contrast: 1.14, saturation: 1.22)
     }
 
-    /// Kodak Portra 400: creamy lifted shadows, gentle highlight roll-off, flattering pastel warmth, fine grain.
-    private func applyPortra400(to image: CIImage, extent: CGRect) -> CIImage {
+    /// Kodak Portra 400: creamy lifted shadows, gentle highlight roll-off, flattering pastel warmth.
+    private func applyPortra400(to image: CIImage) -> CIImage {
         var out = applyTemperatureAndTint(image, neutralTemp: 6900, neutralTint: -8)
         out = applyToneCurve(
             out,
@@ -106,13 +135,11 @@ public struct FilmFilterProcessor: Sendable {
             rScale: 1.02, gScale: 1.00, bScale: 0.96,
             rBias: 0.012, gBias: 0.006, bBias: 0.004
         )
-        out = applyColorControls(out, brightness: 0.02, contrast: 0.95, saturation: 0.92)
-        out = applyFilmGrain(to: out, extent: extent, opacity: 0.036)
-        return out
+        return applyColorControls(out, brightness: 0.02, contrast: 0.95, saturation: 0.92)
     }
 
-    /// Kodak Portra 800: richer low-light warmth in highlights with cool-cyan shadow depth & noticeable 800 grain.
-    private func applyPortra800(to image: CIImage, extent: CGRect) -> CIImage {
+    /// Kodak Portra 800: richer low-light warmth in highlights with cool-cyan shadow depth.
+    private func applyPortra800(to image: CIImage) -> CIImage {
         var out = applyTemperatureAndTint(image, neutralTemp: 7150, neutralTint: -10)
         out = applyToneCurve(
             out,
@@ -127,14 +154,11 @@ public struct FilmFilterProcessor: Sendable {
             rScale: 1.06, gScale: 1.01, bScale: 0.95,
             rBias: 0.004, gBias: 0.012, bBias: 0.016
         )
-        out = applyColorControls(out, brightness: 0.01, contrast: 1.09, saturation: 1.14)
-        out = applyFilmGrain(to: out, extent: extent, opacity: 0.068)
-        return out
+        return applyColorControls(out, brightness: 0.01, contrast: 1.09, saturation: 1.14)
     }
 
-    /// Kodak Tri-X 400: classic high-contrast panchromatic black-and-white with deep blacks and tactile grain.
-    private func applyTriX400(to image: CIImage, extent: CGRect) -> CIImage {
-        // Panchromatic red-weighted luminance conversion (brightens skin, deepens blue skies).
+    /// Kodak Tri-X 400: classic high-contrast panchromatic black-and-white with deep blacks.
+    private func applyTriX400(to image: CIImage) -> CIImage {
         var out = applyMonochromeMix(image, rWeight: 0.36, gWeight: 0.54, bWeight: 0.10)
         out = applyToneCurve(
             out,
@@ -144,13 +168,11 @@ public struct FilmFilterProcessor: Sendable {
             p3: CGPoint(x: 0.75, y: 0.825),
             p4: CGPoint(x: 1.0, y: 0.99)
         )
-        out = applyColorControls(out, brightness: 0.0, contrast: 1.18, saturation: 0.0)
-        out = applyFilmGrain(to: out, extent: extent, opacity: 0.072)
-        return out
+        return applyColorControls(out, brightness: 0.0, contrast: 1.18, saturation: 0.0)
     }
 
-    /// Kodak Ektachrome E100: crisp cool daylight slide film with vivid blues/greens, punchy contrast, ultra-fine grain.
-    private func applyEktachromeE100(to image: CIImage, extent: CGRect) -> CIImage {
+    /// Kodak Ektachrome E100: crisp cool daylight slide film with vivid blues/greens and punchy contrast.
+    private func applyEktachromeE100(to image: CIImage) -> CIImage {
         var out = applyTemperatureAndTint(image, neutralTemp: 5850, neutralTint: 6)
         out = applyToneCurve(
             out,
@@ -165,9 +187,7 @@ public struct FilmFilterProcessor: Sendable {
             rScale: 0.96, gScale: 1.02, bScale: 1.08,
             rBias: -0.008, gBias: 0.002, bBias: 0.012
         )
-        out = applyColorControls(out, brightness: 0.0, contrast: 1.16, saturation: 1.18)
-        out = applyFilmGrain(to: out, extent: extent, opacity: 0.020)
-        return out
+        return applyColorControls(out, brightness: 0.0, contrast: 1.16, saturation: 1.18)
     }
 
     // MARK: - CoreImage Primitives

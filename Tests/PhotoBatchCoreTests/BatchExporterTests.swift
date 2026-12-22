@@ -125,6 +125,48 @@ final class BatchExporterTests: XCTestCase {
         XCTAssertEqual(exifReader.read(from: customDestination).iso, 200)
     }
 
+    func testSocialAndWebExportSizingPresets() throws {
+        let inputURL = tempDir.appendingPathComponent("landscape.jpg")
+        try TestImageFactory.makeJPEGData(width: 2400, height: 1600, exif: nil).write(to: inputURL)
+
+        let outDir = tempDir.appendingPathComponent("sized", isDirectory: true)
+
+        // 1. Instagram 4:5 (1080x1350) with dark mat
+        let igURL = try exporter.exportSingle(
+            sourceURL: inputURL,
+            outputDirectory: outDir,
+            preset: .polaroidClassic,
+            options: ExportOptions(
+                format: .jpeg,
+                filenameSuffix: "_ig45",
+                sizingPreset: .instagramPortrait4x5,
+                matBackgroundHex: "#141414"
+            )
+        )
+        let igSrc = try XCTUnwrap(CGImageSourceCreateWithURL(igURL as CFURL, nil))
+        let igCG = try XCTUnwrap(CGImageSourceCreateImageAtIndex(igSrc, 0, nil))
+        XCTAssertEqual(igCG.width, 1080)
+        XCTAssertEqual(igCG.height, 1350)
+        let matCorner = TestImageFactory.samplePixelBottomLeft(in: igCG, x: 4, y: 4)
+        XCTAssertLessThan(matCorner.r, 35, "Outer gallery mat should use custom dark matBackgroundHex")
+
+        // 2. Web long edge 2048px proportional downscale
+        let webURL = try exporter.exportSingle(
+            sourceURL: inputURL,
+            outputDirectory: outDir,
+            preset: .burnedInOptical,
+            options: ExportOptions(
+                format: .jpeg,
+                filenameSuffix: "_web",
+                sizingPreset: .webLongEdge2048
+            )
+        )
+        let webSrc = try XCTUnwrap(CGImageSourceCreateWithURL(webURL as CFURL, nil))
+        let webCG = try XCTUnwrap(CGImageSourceCreateImageAtIndex(webSrc, 0, nil))
+        XCTAssertEqual(webCG.width, 2048)
+        XCTAssertEqual(webCG.height, 1365)
+    }
+
     func testExportBatchProcessesMultipleItemsReportsProgressAndIsolatesFailures() async throws {
         let img1 = tempDir.appendingPathComponent("a.jpg")
         let img2 = tempDir.appendingPathComponent("b.jpg")

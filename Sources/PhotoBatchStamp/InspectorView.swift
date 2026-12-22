@@ -3,6 +3,8 @@ import SwiftUI
 
 struct InspectorView: View {
     @Bindable var viewModel: PhotoBatchViewModel
+    @State private var isShowingSavePresetField = false
+    @State private var newPresetName = ""
 
     var body: some View {
         ScrollView {
@@ -23,15 +25,33 @@ struct InspectorView: View {
             }
             .padding(14)
         }
-        .frame(minWidth: 280, idealWidth: 310, maxWidth: 360)
+        .frame(minWidth: 290, idealWidth: 320, maxWidth: 370)
     }
 
-    // MARK: - Presets
+    // MARK: - Presets & Copy/Paste Edits
 
     private var presetsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Quick Presets")
-                .font(.headline)
+            HStack {
+                Text("Presets & Edits")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    isShowingSavePresetField.toggle()
+                } label: {
+                    Image(systemName: "plus.circle")
+                }
+                .buttonStyle(.borderless)
+                .help("Save current settings as a custom preset")
+
+                Button {
+                    viewModel.importPresetFromPanel()
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                }
+                .buttonStyle(.borderless)
+                .help("Import preset JSON…")
+            }
 
             HStack(spacing: 8) {
                 Button("Polaroid Classic") {
@@ -46,21 +66,108 @@ struct InspectorView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
+
+            if isShowingSavePresetField {
+                HStack(spacing: 6) {
+                    TextField("Preset name…", text: $newPresetName)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                    Button("Save") {
+                        viewModel.saveCurrentPreset(named: newPresetName)
+                        newPresetName = ""
+                        isShowingSavePresetField = false
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+
+            if !viewModel.savedPresets.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Saved Presets")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(viewModel.savedPresets) { saved in
+                        HStack(spacing: 6) {
+                            Button {
+                                viewModel.applySavedPreset(saved)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: saved.preset.placement == .borderFrame ? "photo.artframe" : "sparkles")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                    Text(saved.name)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                viewModel.exportSavedPreset(saved)
+                            } label: {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.caption2)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Export preset JSON")
+
+                            Button {
+                                viewModel.deleteSavedPreset(saved)
+                            } label: {
+                                Image(systemName: "xmark.circle")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Delete saved preset")
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+            }
+
+            // Copy / Paste Edits bar
+            HStack(spacing: 6) {
+                Button("Copy Edits") {
+                    viewModel.copyEditsFromSelected()
+                }
+                .controlSize(.small)
+                .disabled(viewModel.selectedItem == nil)
+
+                Button("Paste") {
+                    viewModel.pasteEditsToSelected()
+                }
+                .controlSize(.small)
+                .disabled(viewModel.copiedEdits == nil || viewModel.selectedItem == nil)
+
+                Button("Paste All") {
+                    viewModel.pasteEditsToAllPhotos()
+                }
+                .controlSize(.small)
+                .disabled(viewModel.copiedEdits == nil || viewModel.items.isEmpty)
+            }
         }
     }
 
-    // MARK: - Film Style Filters
+    // MARK: - Film Style Filters & Independent Grain
 
     private var filmStyleSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Film Style Filter")
+                Text("Film Style & Grain")
                     .font(.headline)
                 Spacer()
-                if viewModel.preset.filmFilter != .none {
+                if viewModel.preset.filmFilter != .none || viewModel.preset.filmGrainAmount != nil {
                     Button("Clear") {
                         viewModel.preset.filmFilter = .none
                         viewModel.preset.filmFilterIntensity = 1.0
+                        viewModel.preset.filmGrainAmount = nil
                     }
                     .buttonStyle(.link)
                     .controlSize(.small)
@@ -85,6 +192,30 @@ struct InspectorView: View {
                     format: { String(format: "%.0f%%", $0 * 100) }
                 )
             }
+
+            HStack {
+                Text("Film Grain")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if viewModel.preset.filmGrainAmount != nil {
+                    Button("Stock Default") {
+                        viewModel.preset.filmGrainAmount = nil
+                    }
+                    .buttonStyle(.link)
+                    .controlSize(.mini)
+                }
+                Text(String(format: "%.0f%%", viewModel.effectiveGrainAmount * 100))
+                    .font(.caption.monospacedDigit())
+            }
+            Slider(
+                value: Binding(
+                    get: { viewModel.effectiveGrainAmount },
+                    set: { viewModel.preset.filmGrainAmount = $0 }
+                ),
+                in: 0.0...1.0
+            )
+            .controlSize(.small)
         }
     }
 
@@ -185,7 +316,7 @@ struct InspectorView: View {
         }
     }
 
-    // MARK: - Typography & EXIF
+    // MARK: - Typography & Extended EXIF
 
     private var typographySection: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -227,6 +358,9 @@ struct InspectorView: View {
 
             Toggle("Lowercase ISO (iso 3200)", isOn: $viewModel.preset.lowercaseISO)
             Toggle("Show Shutter Unit (1/400s)", isOn: $viewModel.preset.showShutterUnit)
+            Toggle("Show Camera Model", isOn: $viewModel.preset.showCameraModel)
+            Toggle("Show Focal Length (35mm)", isOn: $viewModel.preset.showFocalLength)
+            Toggle("Show Lens Name", isOn: $viewModel.preset.showLensModel)
 
             HStack {
                 ColorPicker("Text Color", selection: textColorBinding, supportsOpacity: true)
@@ -335,7 +469,7 @@ struct InspectorView: View {
         }
     }
 
-    // MARK: - Cropping, Rotation & Tonal Adjustments
+    // MARK: - Cropping, Live Histogram, Rotation & Tone
 
     private var rotationAndToneSection: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -351,6 +485,8 @@ struct InspectorView: View {
                 .disabled(viewModel.selectedItem == nil || !viewModel.hasAnyEditsToReset)
             }
 
+            HistogramView(histogram: viewModel.previewHistogram)
+
             // Cropping controls
             VStack(alignment: .leading, spacing: 8) {
                 Picker(
@@ -365,11 +501,11 @@ struct InspectorView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Button {
                         viewModel.toggleCropMode()
                     } label: {
-                        Label(viewModel.isCropping ? "Apply Crop" : "Manual Crop", systemImage: "crop")
+                        Label(viewModel.isCropping ? "Apply" : "Manual", systemImage: "crop")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -379,12 +515,20 @@ struct InspectorView: View {
                     Button {
                         viewModel.runAIAutoCrop()
                     } label: {
-                        Label("AI Auto-Crop", systemImage: "sparkles")
+                        Label("AI Crop", systemImage: "sparkles")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .disabled(viewModel.selectedItem == nil || viewModel.isRunningAutoCrop)
+
+                    Button("All") {
+                        viewModel.runAIAutoCropAll()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(viewModel.items.isEmpty || viewModel.isRunningAutoCrop)
+                    .help("AI Auto-Crop all photos in the batch")
                 }
 
                 if viewModel.selectedPhotoHasCrop {
@@ -479,7 +623,7 @@ struct InspectorView: View {
         }
     }
 
-    // MARK: - Export
+    // MARK: - Export (Single + Batch + Social/Print Sizing)
 
     private var exportSection: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -492,6 +636,23 @@ struct InspectorView: View {
                 }
             }
             .pickerStyle(.segmented)
+
+            Picker("Size / Social", selection: $viewModel.exportOptions.sizingPreset) {
+                ForEach(ExportSizingPreset.allCases, id: \.self) { sizing in
+                    Text(sizing.displayName).tag(sizing)
+                }
+            }
+
+            if viewModel.exportOptions.sizingPreset.mattedCanvasSize != nil {
+                HStack {
+                    ColorPicker("Mat Color", selection: matColorBinding, supportsOpacity: false)
+                    Spacer()
+                    TextField("#FFFFFF", text: $viewModel.exportOptions.matBackgroundHex)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .frame(width: 82)
+                }
+            }
 
             if viewModel.exportOptions.format.supportsLossyQuality {
                 LabeledSlider(
@@ -514,6 +675,10 @@ struct InspectorView: View {
             Toggle("Preserve EXIF Metadata", isOn: $viewModel.exportOptions.preserveExifMetadata)
             Toggle("Overwrite Existing Files", isOn: $viewModel.exportOptions.overwriteExisting)
 
+            if viewModel.pickedCount > 0 {
+                Toggle("Export Picked Only (\(viewModel.pickedCount))", isOn: $viewModel.exportPickedOnly)
+            }
+
             VStack(spacing: 8) {
                 Button {
                     viewModel.presentExportSinglePhotoPanelAndRun()
@@ -528,6 +693,7 @@ struct InspectorView: View {
                 .controlSize(.large)
                 .disabled(viewModel.selectedItem == nil || viewModel.isExporting)
 
+                let exportCount = viewModel.itemsToExport.count
                 Button {
                     viewModel.presentExportPanelAndRun()
                 } label: {
@@ -539,9 +705,11 @@ struct InspectorView: View {
                             Text("Exporting…")
                         } else {
                             Label(
-                                viewModel.items.isEmpty
+                                exportCount == 0
                                     ? "Export Batch…"
-                                    : "Export All \(viewModel.items.count) Photo\(viewModel.items.count == 1 ? "" : "s")…",
+                                    : (viewModel.exportPickedOnly && viewModel.pickedCount > 0
+                                        ? "Export \(exportCount) Picked Photo\(exportCount == 1 ? "" : "s")…"
+                                        : "Export All \(exportCount) Photo\(exportCount == 1 ? "" : "s")…"),
                                 systemImage: "square.and.arrow.up"
                             )
                         }
@@ -550,7 +718,7 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(viewModel.items.isEmpty || viewModel.isExporting)
+                .disabled(exportCount == 0 || viewModel.isExporting)
             }
             .padding(.top, 4)
         }
@@ -587,6 +755,13 @@ struct InspectorView: View {
         Binding(
             get: { viewModel.color(from: viewModel.preset.borderFrame.borderColorHex, fallback: .white) },
             set: { viewModel.preset.borderFrame.borderColorHex = viewModel.hexString(from: $0, includeAlpha: false) }
+        )
+    }
+
+    private var matColorBinding: Binding<Color> {
+        Binding(
+            get: { viewModel.color(from: viewModel.exportOptions.matBackgroundHex, fallback: .white) },
+            set: { viewModel.exportOptions.matBackgroundHex = viewModel.hexString(from: $0, includeAlpha: false) }
         )
     }
 }

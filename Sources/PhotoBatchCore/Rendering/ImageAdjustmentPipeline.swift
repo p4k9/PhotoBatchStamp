@@ -10,7 +10,7 @@ public struct ImageAdjustmentPipeline: Sendable {
         self.filmFilterProcessor = filmFilterProcessor
     }
 
-    /// Applies rotation, optional normalized crop, tonal adjustments, and optional film style filter,
+    /// Applies rotation, optional normalized crop, tonal adjustments, and optional film style/grain filter,
     /// normalizing the output origin to `(0, 0)`.
     public func apply(
         to image: CIImage,
@@ -18,7 +18,8 @@ public struct ImageAdjustmentPipeline: Sendable {
         crop: NormalizedCropRect? = nil,
         tonalAdjustments: TonalAdjustments,
         filmFilter: FilmStyleFilter = .none,
-        filmFilterIntensity: Double = 1.0
+        filmFilterIntensity: Double = 1.0,
+        filmGrainAmount: Double? = nil
     ) -> CIImage {
         var current = normalizeOrigin(image)
 
@@ -34,8 +35,13 @@ public struct ImageAdjustmentPipeline: Sendable {
             current = applyTonalAdjustments(tonalAdjustments, to: current)
         }
 
-        if filmFilter != .none {
-            current = filmFilterProcessor.apply(filmFilter, intensity: filmFilterIntensity, to: current)
+        if filmFilter != .none || (filmGrainAmount ?? 0) > 1e-4 {
+            current = filmFilterProcessor.apply(
+                filmFilter,
+                intensity: filmFilterIntensity,
+                grainOverride: filmGrainAmount,
+                to: current
+            )
         }
 
         return normalizeOrigin(current)

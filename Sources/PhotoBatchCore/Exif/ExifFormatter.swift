@@ -4,9 +4,18 @@ import Foundation
 public struct ExifFormatter: Sendable {
     public init() {}
 
-    /// Returns ordered, non-empty EXIF display tokens (ISO, aperture, shutter speed).
+    /// Returns ordered, non-empty EXIF display tokens (optional camera/lens/focal length + ISO, aperture, shutter).
     public func items(from metadata: ExifMetadata, preset: BatchEditPreset) -> [String] {
         var tokens: [String] = []
+        if preset.showCameraModel, let model = metadata.cameraModel, !model.isEmpty {
+            tokens.append(model)
+        }
+        if preset.showLensModel, let lens = metadata.lensModel, !lens.isEmpty {
+            tokens.append(lens)
+        }
+        if preset.showFocalLength, let focal = metadata.focalLengthMM, focal.isFinite, focal > 0 {
+            tokens.append(formatFocalLength(focal))
+        }
         if let iso = metadata.iso, iso > 0 {
             tokens.append(formatISO(iso, lowercase: preset.lowercaseISO))
         }
@@ -17,6 +26,15 @@ public struct ExifFormatter: Sendable {
             tokens.append(formatShutterSpeed(shutter, showUnit: preset.showShutterUnit))
         }
         return tokens
+    }
+
+    /// Formats optical focal length cleanly (`35mm`, `28.5mm`).
+    public func formatFocalLength(_ mm: Double) -> String {
+        let roundedTenth = (mm * 10.0).rounded() / 10.0
+        if abs(roundedTenth - roundedTenth.rounded()) < 1e-4 {
+            return "\(Int(roundedTenth.rounded()))mm"
+        }
+        return String(format: "%.1fmm", locale: Locale(identifier: "en_US_POSIX"), roundedTenth)
     }
 
     /// Formats ISO rating (`iso 3200` or `ISO 3200`).

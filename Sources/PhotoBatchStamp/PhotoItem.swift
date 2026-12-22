@@ -3,6 +3,27 @@ import CoreGraphics
 import Foundation
 import PhotoBatchCore
 
+enum FilmstripFilter: String, CaseIterable, Equatable, Hashable {
+    case all
+    case picked
+    case rated
+
+    var displayName: String {
+        switch self {
+        case .all: return "All"
+        case .picked: return "Picked"
+        case .rated: return "Rated"
+        }
+    }
+}
+
+struct PerPhotoEdits: Equatable {
+    var quarterTurns: Int
+    var caption: String
+    var crop: NormalizedCropRect?
+    var dateOverride: Date?
+}
+
 struct PhotoItem: Identifiable, Equatable {
     let id: UUID
     let url: URL
@@ -14,6 +35,8 @@ struct PhotoItem: Identifiable, Equatable {
     var perPhotoCaption: String
     var perPhotoCrop: NormalizedCropRect?
     var perPhotoDateOverride: Date?
+    var isPicked: Bool
+    var rating: Int
 
     init(
         id: UUID = UUID(),
@@ -24,7 +47,9 @@ struct PhotoItem: Identifiable, Equatable {
         perPhotoQuarterTurns: Int = 0,
         perPhotoCaption: String = "",
         perPhotoCrop: NormalizedCropRect? = nil,
-        perPhotoDateOverride: Date? = nil
+        perPhotoDateOverride: Date? = nil,
+        isPicked: Bool = false,
+        rating: Int = 0
     ) {
         self.id = id
         self.url = url
@@ -36,6 +61,25 @@ struct PhotoItem: Identifiable, Equatable {
         self.perPhotoCaption = perPhotoCaption
         self.perPhotoCrop = perPhotoCrop
         self.perPhotoDateOverride = perPhotoDateOverride
+        self.isPicked = isPicked
+        self.rating = max(0, min(5, rating))
+    }
+
+    var perPhotoEdits: PerPhotoEdits {
+        get {
+            PerPhotoEdits(
+                quarterTurns: perPhotoQuarterTurns,
+                caption: perPhotoCaption,
+                crop: perPhotoCrop,
+                dateOverride: perPhotoDateOverride
+            )
+        }
+        set {
+            perPhotoQuarterTurns = newValue.quarterTurns
+            perPhotoCaption = newValue.caption
+            perPhotoCrop = newValue.crop
+            perPhotoDateOverride = newValue.dateOverride
+        }
     }
 
     static func == (lhs: PhotoItem, rhs: PhotoItem) -> Bool {
@@ -47,5 +91,7 @@ struct PhotoItem: Identifiable, Equatable {
             && lhs.perPhotoCaption == rhs.perPhotoCaption
             && lhs.perPhotoCrop == rhs.perPhotoCrop
             && lhs.perPhotoDateOverride == rhs.perPhotoDateOverride
+            && lhs.isPicked == rhs.isPicked
+            && lhs.rating == rhs.rating
     }
 }

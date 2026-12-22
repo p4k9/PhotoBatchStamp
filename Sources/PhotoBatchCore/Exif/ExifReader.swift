@@ -48,12 +48,18 @@ public struct ExifReader: Sendable {
         let aperture = extractAperture(from: exif)
         let shutterSpeed = extractShutterSpeed(from: exif)
         let captureDate = extractCaptureDate(from: exif, tiff: tiff)
+        let cameraModel = extractCameraModel(from: tiff)
+        let lensModel = extractLensModel(from: exif, aux: exifAux)
+        let focalLengthMM = extractFocalLength(from: exif)
 
         return ExifMetadata(
             iso: iso,
             aperture: aperture,
             shutterSpeed: shutterSpeed,
-            captureDate: captureDate
+            captureDate: captureDate,
+            cameraModel: cameraModel,
+            lensModel: lensModel,
+            focalLengthMM: focalLengthMM
         )
     }
 
@@ -174,6 +180,48 @@ public struct ExifReader: Sendable {
             return date
         }
         return nil
+    }
+
+    private func extractCameraModel(from tiff: [CFString: Any]) -> String? {
+        let model = cleanedString(from: tiff[kCGImagePropertyTIFFModel])
+        let make = cleanedString(from: tiff[kCGImagePropertyTIFFMake])
+        if let model {
+            if let make, !model.localizedCaseInsensitiveContains(make) {
+                // Keep concise brand prefix only if short and distinct (e.g. "Canon" + "EOS R5")
+                let firstWord = make.split(separator: " ").first.map(String.init) ?? make
+                if !model.localizedCaseInsensitiveContains(firstWord) {
+                    return "\(firstWord) \(model)"
+                }
+            }
+            return model
+        }
+        return make
+    }
+
+    private func extractLensModel(from exif: [CFString: Any], aux: [CFString: Any]) -> String? {
+        if let lens = cleanedString(from: exif[kCGImagePropertyExifLensModel]) {
+            return lens
+        }
+        if let auxLens = cleanedString(from: aux[kCGImagePropertyExifAuxLensModel]) {
+            return auxLens
+        }
+        return nil
+    }
+
+    private func extractFocalLength(from exif: [CFString: Any]) -> Double? {
+        if let focal = positiveFiniteDouble(from: exif[kCGImagePropertyExifFocalLength]) {
+            return focal
+        }
+        if let focal35 = positiveFiniteDouble(from: exif[kCGImagePropertyExifFocalLenIn35mmFilm]) {
+            return focal35
+        }
+        return nil
+    }
+
+    private func cleanedString(from raw: Any?) -> String? {
+        guard let str = raw as? String else { return nil }
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     // MARK: - Safe Numeric Parsing

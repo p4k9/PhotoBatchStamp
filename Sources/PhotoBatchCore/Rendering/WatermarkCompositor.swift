@@ -81,7 +81,8 @@ public final class WatermarkCompositor: @unchecked Sendable {
             crop: preset.crop,
             tonalAdjustments: preset.tonalAdjustments,
             filmFilter: preset.filmFilter,
-            filmFilterIntensity: preset.filmFilterIntensity
+            filmFilterIntensity: preset.filmFilterIntensity,
+            filmGrainAmount: preset.filmGrainAmount
         )
 
         let exifItems = formatter.items(from: metadata, preset: preset)
