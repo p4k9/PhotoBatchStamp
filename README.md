@@ -1,6 +1,43 @@
-# PhotoBatchStamp
+<p align="center">
+  <img src="docs/images/app-icon.png" alt="PhotoBatchStamp Logo" width="128" height="128" />
+</p>
 
-A native macOS SwiftUI app and Swift library (`PhotoBatchCore`) for batch-editing and stamping photos with Polaroid-style EXIF borders or full-bleed optical burned-in metadata stamps.
+<h1 align="center">PhotoBatchStamp</h1>
+
+<p align="center">
+  <strong>Analog-inspired Polaroid borders, burned-in optical EXIF stamps, Kodak film looks, and batch photo export for macOS.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/p4k9/PhotoBatchStamp/releases/latest">
+    <img src="https://img.shields.io/github/v/release/p4k9/PhotoBatchStamp?label=Download&color=007AFF&style=flat-square" alt="Latest Release" />
+  </a>
+  <img src="https://img.shields.io/badge/macOS-14.0%2B-black?style=flat-square&logo=apple" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6" />
+</p>
+
+---
+
+## Sample Outputs
+
+Created directly with **PhotoBatchStamp** using real Fujifilm X100S photos:
+
+| Polaroid Border (`.borderFrame`) | Burned-In Optical (`.burnedIn`) |
+| :---: | :---: |
+| ![Polaroid Border Sample](docs/images/sample-polaroid-border.jpg) | ![Burned-In Optical Sample](docs/images/sample-burned-in-optical.jpg) |
+| *Thin top/side margins + thicker chin with extended EXIF (`FUJIFILM X100S · 23mm · ISO 800 · f/11 · 1/800`)* | *Full-bleed luminance-aware `.auto` optical multiply stamp (`ISO 800 · f/11 · 1/480s`)* |
+
+---
+
+## Download
+
+Grab the ready-to-run macOS app from [**GitHub Releases**](https://github.com/p4k9/PhotoBatchStamp/releases/latest):
+
+1. Download `PhotoBatchStamp-v1.0.0.zip` and unzip it.
+2. Drag `PhotoBatchStamp.app` into `/Applications`.
+3. On first launch, right-click `PhotoBatchStamp.app` → **Open** (release builds are ad-hoc signed).
+
+---
 
 ## Features
 
@@ -13,22 +50,40 @@ A native macOS SwiftUI app and Swift library (`PhotoBatchCore`) for batch-editin
   - Caption aligns **left**, optional EXIF/custom date centers in the **middle**, and camera/exposure data pushes **right** on a single horizontal line.
 - **Photo Editing, Cropping, Histogram & Film Style Filters**
   - Interactive manual crop overlay (`Original`, `Free`, `1:1`, `4:3`, `3:2`, `4:5`, `16:9`) plus single & batch **AI Auto-Crop** powered by Apple Vision saliency & face detection.
-  - Rotation deltas (`90°` turns + inscribed auto-trim straighten), tonal sliders with live 64-bin RGB/luminance histogram, **Before / After** split comparison (`\` or hold Spacebar), Undo/Redo (`⌘Z` / `⇧⌘Z`), Copy/Paste edits (`⌥⌘C` / `⌥⌘V`), and **Reset to Original**.
+  - Rotation deltas (`90°` turns + inscribed auto-trim straighten), tonal sliders with live 64-bin RGB/luminance histogram, **Before / After** split comparison (`\` or hold Spacebar), Undo/Redo (`⌘Z` / `⇧⌘Z`), Copy/Paste edits (`⌥⌘C` / `⌥⌘V`), and **Reset to Original** (`⌥⌘R`).
   - 6 Kodak-inspired analog film style filters with adjustable strength and independent film grain slider: **Kodak Gold 200**, **UltraMax 400**, **Portra 400**, **Portra 800**, **Tri-X 400**, and **Ektachrome E100**.
 - **Saved Presets, Curation & Social/Print Export**
   - Save, load, delete, and import/export custom JSON presets.
-  - Pick flags, 5-star ratings, filmstrip filtering (`All` / `Picked` / `Rated`), and **Export Picked Only**.
+  - Pick flags (`⌥⌘P`), 5-star ratings (`⌘1`–`⌘5`), filmstrip filtering (`All` / `Picked` / `Rated`), and **Export Picked Only**.
   - Single-photo (`⌘E`) and concurrent batch export (`⇧⌘E`) to JPEG, PNG, or HEIF with social/print sizing presets (`Original`, `Instagram 4:5`, `Square 1:1`, `Story 9:16`, `Web 2048px`, `4K / Print 3840px`) and EXIF metadata preservation.
 
-## Requirements
+---
 
-- macOS 14.0+
-- Xcode 16+ / Swift 6 toolchain
+## Keyboard Shortcuts
 
-## Build, Test & Package
+| Action | Shortcut |
+| :--- | :--- |
+| Import Photos or Folders | `⌘O` |
+| Export Current Photo | `⌘E` |
+| Export Batch | `⇧⌘E` |
+| Undo / Redo | `⌘Z` / `⇧⌘Z` |
+| Before / After Split Compare | `\` *(or hold `Space` to peek Original)* |
+| Toggle Crop Mode | `⌘K` |
+| AI Auto-Crop | `⇧⌘A` |
+| Rotate Left / Right 90° | `⌘[` / `⌘]` |
+| Reset Photo to Original | `⌥⌘R` |
+| Copy / Paste Edits | `⌥⌘C` / `⌥⌘V` |
+| Pick Flag / Star Rating | `⌥⌘P` / `⌘1`–`⌘5` (`⌘0` clears) |
+| Previous / Next Photo | `⌘←` / `⌘→` |
+
+---
+
+## Build, Test & Package from Source
+
+**Requirements:** macOS 14.0+, Xcode 16+ / Swift 6 toolchain.
 
 ```bash
-# Run XCTest suite
+# Run the PhotoBatchCore XCTest suite (32 tests)
 swift test
 
 # Run the macOS app in debug mode
