@@ -21,18 +21,41 @@ public enum OpticalBlendMode: String, Codable, Equatable, Hashable, CaseIterable
     case auto
 }
 
-/// Incremental rotation deltas applied before stamping.
+/// Incremental rotation and mirror deltas applied before stamping.
 public struct RotationDelta: Codable, Equatable, Hashable, Sendable {
     /// Number of 90-degree clockwise turns (negative values rotate counter-clockwise).
     public var quarterTurns: Int
     /// Fine straightening delta in degrees (positive = clockwise).
     public var fineDegrees: Double
+    /// Mirrors image horizontally (left ↔ right).
+    public var flipHorizontal: Bool
+    /// Mirrors image vertically (top ↔ bottom).
+    public var flipVertical: Bool
 
-    public static let zero = RotationDelta(quarterTurns: 0, fineDegrees: 0)
+    public static let zero = RotationDelta(quarterTurns: 0, fineDegrees: 0, flipHorizontal: false, flipVertical: false)
 
-    public init(quarterTurns: Int = 0, fineDegrees: Double = 0) {
+    public init(
+        quarterTurns: Int = 0,
+        fineDegrees: Double = 0,
+        flipHorizontal: Bool = false,
+        flipVertical: Bool = false
+    ) {
         self.quarterTurns = quarterTurns
         self.fineDegrees = fineDegrees
+        self.flipHorizontal = flipHorizontal
+        self.flipVertical = flipVertical
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case quarterTurns, fineDegrees, flipHorizontal, flipVertical
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.quarterTurns = try c.decodeIfPresent(Int.self, forKey: .quarterTurns) ?? 0
+        self.fineDegrees = try c.decodeIfPresent(Double.self, forKey: .fineDegrees) ?? 0
+        self.flipHorizontal = try c.decodeIfPresent(Bool.self, forKey: .flipHorizontal) ?? false
+        self.flipVertical = try c.decodeIfPresent(Bool.self, forKey: .flipVertical) ?? false
     }
 
     /// Quarter turns normalized into the range `0..<4`.
@@ -46,38 +69,81 @@ public struct RotationDelta: Codable, Equatable, Hashable, Sendable {
         Double(normalizedQuarterTurns) * 90.0 + fineDegrees
     }
 
-    /// Whether the rotation produces no visual change.
+    /// Whether the rotation/flip produces no visual change.
     public var isIdentity: Bool {
-        normalizedQuarterTurns == 0 && abs(fineDegrees) < 1e-6
+        normalizedQuarterTurns == 0 && abs(fineDegrees) < 1e-6 && !flipHorizontal && !flipVertical
     }
 
     /// Returns a copy rotated 90 degrees clockwise.
     public func rotatedClockwise() -> RotationDelta {
-        RotationDelta(quarterTurns: normalizedQuarterTurns + 1, fineDegrees: fineDegrees)
+        RotationDelta(
+            quarterTurns: normalizedQuarterTurns + 1,
+            fineDegrees: fineDegrees,
+            flipHorizontal: flipHorizontal,
+            flipVertical: flipVertical
+        )
     }
 
     /// Returns a copy rotated 90 degrees counter-clockwise.
     public func rotatedCounterClockwise() -> RotationDelta {
-        RotationDelta(quarterTurns: normalizedQuarterTurns - 1, fineDegrees: fineDegrees)
+        RotationDelta(
+            quarterTurns: normalizedQuarterTurns - 1,
+            fineDegrees: fineDegrees,
+            flipHorizontal: flipHorizontal,
+            flipVertical: flipVertical
+        )
     }
 }
 
-/// Basic non-destructive tonal adjustments applied via CoreImage before stamping.
+/// Non-destructive darkroom tonal, detail, split-toning, and optical adjustments applied via CoreImage.
 public struct TonalAdjustments: Codable, Equatable, Hashable, Sendable {
+    // MARK: - Light & Color
     /// Exposure adjustment in EV (`CIExposureAdjust`, default `0.0`).
     public var exposureEV: Double
-    /// Brightness offset (`CIColorControls`, default `0.0`, typical `-0.5...0.5`).
+    /// Brightness offset (`CIColorControls`, default `0.0`, typical `-0.4...0.4`).
     public var brightness: Double
     /// Contrast multiplier (`CIColorControls`, default `1.0`, typical `0.5...1.5`).
     public var contrast: Double
     /// Saturation multiplier (`CIColorControls`, default `1.0`, typical `0.0...2.0`).
     public var saturation: Double
+    /// Vibrance boost (`CIVibrance`, default `0.0`, range `-1.0...1.0`, protects skin tones).
+    public var vibrance: Double
     /// Color temperature delta in Kelvin (`CITemperatureAndTint`, default `0.0`, positive = warmer).
     public var temperatureDelta: Double
+    /// White balance green-magenta tint shift (`CITemperatureAndTint`, default `0.0`, range `-100...100`, positive = magenta).
+    public var tintDelta: Double
     /// Highlight recovery (`CIHighlightShadowAdjust`, default `1.0`, range `0.0...1.0`).
     public var highlights: Double
     /// Shadow lift (`CIHighlightShadowAdjust`, default `0.0`, range `-1.0...1.0`).
     public var shadows: Double
+    /// White point push/pull (`-0.25...0.25`, default `0.0`).
+    public var whites: Double
+    /// Black point crush/lift (`-0.25...0.25`, default `0.0`).
+    public var blacks: Double
+
+    // MARK: - Snapseed-Style Detail & Optics
+    /// Snapseed-inspired Structure / Clarity (midtone local micro-contrast, `-1.0...1.0`, default `0.0`).
+    public var clarity: Double
+    /// Luminance sharpening (`CISharpenLuminance`, `0.0...1.0`, default `0.0`).
+    public var sharpness: Double
+    /// Analog highlight halation / warm bloom intensity (`0.0...1.0`, default `0.0`).
+    public var halation: Double
+    /// Subtle optical lens vignette (`0.0...1.0`, default `0.0`).
+    public var vignette: Double
+
+    // MARK: - Split Toning
+    /// Highlight split-tone hex color (default warm amber `#FFD199`).
+    public var splitToneHighlightHex: String
+    /// Highlight split-tone strength (`0.0...1.0`, default `0.0`).
+    public var splitToneHighlightStrength: Double
+    /// Shadow split-tone hex color (default cool teal `#4A7C89`).
+    public var splitToneShadowHex: String
+    /// Shadow split-tone strength (`0.0...1.0`, default `0.0`).
+    public var splitToneShadowStrength: Double
+
+    // MARK: - Auto Enhance
+    /// Applies CoreImage's automatic tonal/white-balance enhancement pass before manual adjustments.
+    public var autoEnhance: Bool
 
     public static let neutral = TonalAdjustments()
 
@@ -86,28 +152,98 @@ public struct TonalAdjustments: Codable, Equatable, Hashable, Sendable {
         brightness: Double = 0.0,
         contrast: Double = 1.0,
         saturation: Double = 1.0,
+        vibrance: Double = 0.0,
         temperatureDelta: Double = 0.0,
+        tintDelta: Double = 0.0,
         highlights: Double = 1.0,
-        shadows: Double = 0.0
+        shadows: Double = 0.0,
+        whites: Double = 0.0,
+        blacks: Double = 0.0,
+        clarity: Double = 0.0,
+        sharpness: Double = 0.0,
+        halation: Double = 0.0,
+        vignette: Double = 0.0,
+        splitToneHighlightHex: String = "#FFD199",
+        splitToneHighlightStrength: Double = 0.0,
+        splitToneShadowHex: String = "#4A7C89",
+        splitToneShadowStrength: Double = 0.0,
+        autoEnhance: Bool = false
     ) {
         self.exposureEV = exposureEV
         self.brightness = brightness
         self.contrast = contrast
         self.saturation = saturation
+        self.vibrance = vibrance
         self.temperatureDelta = temperatureDelta
+        self.tintDelta = tintDelta
         self.highlights = highlights
         self.shadows = shadows
+        self.whites = whites
+        self.blacks = blacks
+        self.clarity = clarity
+        self.sharpness = sharpness
+        self.halation = halation
+        self.vignette = vignette
+        self.splitToneHighlightHex = splitToneHighlightHex
+        self.splitToneHighlightStrength = splitToneHighlightStrength
+        self.splitToneShadowHex = splitToneShadowHex
+        self.splitToneShadowStrength = splitToneShadowStrength
+        self.autoEnhance = autoEnhance
     }
 
-    /// True when all tonal adjustments are at their neutral defaults.
+    private enum CodingKeys: String, CodingKey {
+        case exposureEV, brightness, contrast, saturation, vibrance
+        case temperatureDelta, tintDelta, highlights, shadows, whites, blacks
+        case clarity, sharpness, halation, vignette
+        case splitToneHighlightHex, splitToneHighlightStrength
+        case splitToneShadowHex, splitToneShadowStrength
+        case autoEnhance
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.exposureEV = try c.decodeIfPresent(Double.self, forKey: .exposureEV) ?? 0.0
+        self.brightness = try c.decodeIfPresent(Double.self, forKey: .brightness) ?? 0.0
+        self.contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 1.0
+        self.saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 1.0
+        self.vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0.0
+        self.temperatureDelta = try c.decodeIfPresent(Double.self, forKey: .temperatureDelta) ?? 0.0
+        self.tintDelta = try c.decodeIfPresent(Double.self, forKey: .tintDelta) ?? 0.0
+        self.highlights = try c.decodeIfPresent(Double.self, forKey: .highlights) ?? 1.0
+        self.shadows = try c.decodeIfPresent(Double.self, forKey: .shadows) ?? 0.0
+        self.whites = try c.decodeIfPresent(Double.self, forKey: .whites) ?? 0.0
+        self.blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0.0
+        self.clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0.0
+        self.sharpness = try c.decodeIfPresent(Double.self, forKey: .sharpness) ?? 0.0
+        self.halation = try c.decodeIfPresent(Double.self, forKey: .halation) ?? 0.0
+        self.vignette = try c.decodeIfPresent(Double.self, forKey: .vignette) ?? 0.0
+        self.splitToneHighlightHex = try c.decodeIfPresent(String.self, forKey: .splitToneHighlightHex) ?? "#FFD199"
+        self.splitToneHighlightStrength = try c.decodeIfPresent(Double.self, forKey: .splitToneHighlightStrength) ?? 0.0
+        self.splitToneShadowHex = try c.decodeIfPresent(String.self, forKey: .splitToneShadowHex) ?? "#4A7C89"
+        self.splitToneShadowStrength = try c.decodeIfPresent(Double.self, forKey: .splitToneShadowStrength) ?? 0.0
+        self.autoEnhance = try c.decodeIfPresent(Bool.self, forKey: .autoEnhance) ?? false
+    }
+
+    /// True when all darkroom tonal, detail, split-tone, and auto-enhance controls are at their neutral defaults.
     public var isIdentity: Bool {
         abs(exposureEV) < 1e-6
             && abs(brightness) < 1e-6
             && abs(contrast - 1.0) < 1e-6
             && abs(saturation - 1.0) < 1e-6
+            && abs(vibrance) < 1e-6
             && abs(temperatureDelta) < 1e-6
+            && abs(tintDelta) < 1e-6
             && abs(highlights - 1.0) < 1e-6
             && abs(shadows) < 1e-6
+            && abs(whites) < 1e-6
+            && abs(blacks) < 1e-6
+            && abs(clarity) < 1e-6
+            && abs(sharpness) < 1e-6
+            && abs(halation) < 1e-6
+            && abs(vignette) < 1e-6
+            && abs(splitToneHighlightStrength) < 1e-6
+            && abs(splitToneShadowStrength) < 1e-6
+            && !autoEnhance
     }
 }
 

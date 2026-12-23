@@ -175,8 +175,22 @@ struct InspectorView: View {
             }
 
             Picker("Film Stock", selection: $viewModel.preset.filmFilter) {
-                ForEach(FilmStyleFilter.allCases, id: \.self) { stock in
-                    Text(stock.displayName).tag(stock)
+                Text(FilmStyleFilter.none.displayName).tag(FilmStyleFilter.none)
+
+                Section("Fujifilm-Inspired") {
+                    ForEach(FilmStyleFilter.stocks(in: .fujifilm), id: \.self) { stock in
+                        Text(stock.displayName).tag(stock)
+                    }
+                }
+                Section("Kodak-Inspired") {
+                    ForEach(FilmStyleFilter.stocks(in: .kodak), id: \.self) { stock in
+                        Text(stock.displayName).tag(stock)
+                    }
+                }
+                Section("Cult & Experimental") {
+                    ForEach(FilmStyleFilter.stocks(in: .specialty), id: \.self) { stock in
+                        Text(stock.displayName).tag(stock)
+                    }
                 }
             }
 
@@ -469,157 +483,82 @@ struct InspectorView: View {
         }
     }
 
-    // MARK: - Cropping, Live Histogram, Rotation & Tone
+    // MARK: - Darkroom Quick Entry & Crop Summary
 
     private var rotationAndToneSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Crop, Rotation & Tone")
+                Text("Darkroom & Crop")
                     .font(.headline)
                 Spacer()
-                Button("Reset to Original") {
+                Button("Reset") {
                     viewModel.resetSelectedPhotoToOriginal()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.link)
                 .controlSize(.small)
                 .disabled(viewModel.selectedItem == nil || !viewModel.hasAnyEditsToReset)
             }
 
-            HistogramView(histogram: viewModel.previewHistogram)
-
-            // Cropping controls
-            VStack(alignment: .leading, spacing: 8) {
-                Picker(
-                    "Crop Aspect",
-                    selection: Binding(
-                        get: { viewModel.cropAspectRatio },
-                        set: { viewModel.snapDraftCropToAspectRatio($0) }
-                    )
-                ) {
-                    ForEach(CropAspectRatio.allCases, id: \.self) { ratio in
-                        Text(ratio.displayName).tag(ratio)
-                    }
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    viewModel.workspaceMode = .darkroom
                 }
-
-                HStack(spacing: 6) {
-                    Button {
-                        viewModel.toggleCropMode()
-                    } label: {
-                        Label(viewModel.isCropping ? "Apply" : "Manual", systemImage: "crop")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(viewModel.selectedItem == nil)
-
-                    Button {
-                        viewModel.runAIAutoCrop()
-                    } label: {
-                        Label("AI Crop", systemImage: "sparkles")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(viewModel.selectedItem == nil || viewModel.isRunningAutoCrop)
-
-                    Button("All") {
-                        viewModel.runAIAutoCropAll()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(viewModel.items.isEmpty || viewModel.isRunningAutoCrop)
-                    .help("AI Auto-Crop all photos in the batch")
-                }
-
-                if viewModel.selectedPhotoHasCrop {
-                    HStack {
-                        Text("Crop active")
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "slider.horizontal.below.sun.max")
+                        .font(.title3)
+                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Open Darkroom Editor")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Clarity, Sharpness, WB Eyedropper, Split Toning, Halation & 19 Film Stocks")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Clear Crop") {
-                            viewModel.clearSelectedPhotoCrop()
-                        }
-                        .buttonStyle(.link)
-                        .controlSize(.small)
+                            .lineLimit(2)
                     }
+                    Spacer()
+                    Text("⌘D")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
                 }
+                .padding(10)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Color.orange.opacity(0.28), lineWidth: 1)
+                )
             }
+            .buttonStyle(.plain)
 
-            Divider()
-
-            HStack {
-                Text("Batch 90°")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
+            HStack(spacing: 6) {
                 Button {
-                    viewModel.preset.rotation = viewModel.preset.rotation.rotatedCounterClockwise()
+                    viewModel.toggleCropMode()
                 } label: {
-                    Image(systemName: "rotate.left")
+                    Label(viewModel.isCropping ? "Apply" : "Crop", systemImage: "crop")
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.bordered)
                 .controlSize(.small)
-
-                Text("\(viewModel.preset.rotation.normalizedQuarterTurns * 90)°")
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 34)
+                .disabled(viewModel.selectedItem == nil)
 
                 Button {
-                    viewModel.preset.rotation = viewModel.preset.rotation.rotatedClockwise()
+                    viewModel.runAIAutoCrop()
                 } label: {
-                    Image(systemName: "rotate.right")
+                    Label("AI Crop", systemImage: "sparkles")
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.bordered)
                 .controlSize(.small)
+                .disabled(viewModel.selectedItem == nil || viewModel.isRunningAutoCrop)
+
+                Button("All") {
+                    viewModel.runAIAutoCropAll()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.items.isEmpty || viewModel.isRunningAutoCrop)
+                .help("AI Auto-Crop all photos")
             }
-
-            LabeledSlider(
-                title: "Straighten",
-                value: $viewModel.preset.rotation.fineDegrees,
-                range: -15.0...15.0,
-                format: { String(format: "%+.1f°", $0) }
-            )
-            LabeledSlider(
-                title: "Exposure",
-                value: $viewModel.preset.tonalAdjustments.exposureEV,
-                range: -2.0...2.0,
-                format: { String(format: "%+.2f EV", $0) }
-            )
-            LabeledSlider(
-                title: "Brightness",
-                value: $viewModel.preset.tonalAdjustments.brightness,
-                range: -0.4...0.4,
-                format: { String(format: "%+.2f", $0) }
-            )
-            LabeledSlider(
-                title: "Contrast",
-                value: $viewModel.preset.tonalAdjustments.contrast,
-                range: 0.5...1.5,
-                format: { String(format: "%.2f", $0) }
-            )
-            LabeledSlider(
-                title: "Saturation",
-                value: $viewModel.preset.tonalAdjustments.saturation,
-                range: 0.0...2.0,
-                format: { String(format: "%.2f", $0) }
-            )
-            LabeledSlider(
-                title: "Warmth",
-                value: $viewModel.preset.tonalAdjustments.temperatureDelta,
-                range: -1500...1500,
-                format: { String(format: "%+.0fK", $0) }
-            )
-            LabeledSlider(
-                title: "Highlights",
-                value: $viewModel.preset.tonalAdjustments.highlights,
-                range: 0.0...1.0,
-                format: { String(format: "%.2f", $0) }
-            )
-            LabeledSlider(
-                title: "Shadows",
-                value: $viewModel.preset.tonalAdjustments.shadows,
-                range: -0.5...1.0,
-                format: { String(format: "%+.2f", $0) }
-            )
         }
     }
 

@@ -15,7 +15,11 @@ struct PreviewCanvasView: View {
             Divider()
 
             ZStack {
-                Color(nsColor: .underPageBackgroundColor)
+                if viewModel.workspaceMode == .darkroom {
+                    Color(red: 0.055, green: 0.06, blue: 0.075)
+                } else {
+                    Color(nsColor: .underPageBackgroundColor)
+                }
 
                 if viewModel.isCropping {
                     if let uncropped = viewModel.uncroppedPreviewImage {
@@ -52,7 +56,7 @@ struct PreviewCanvasView: View {
                     }
                 } else if viewModel.isComparingSplit,
                           let original = viewModel.originalPreviewImage,
-                          let edited = viewModel.previewImage {
+                          let edited = viewModel.activePreviewImage {
                     BeforeAfterComparisonView(
                         originalImage: original,
                         editedImage: edited,
@@ -60,13 +64,38 @@ struct PreviewCanvasView: View {
                     )
                     .padding(24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let previewImage = viewModel.previewImage {
-                    Image(nsImage: previewImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .shadow(color: .black.opacity(0.32), radius: 14, x: 0, y: 6)
+                } else if let previewImage = viewModel.activePreviewImage {
+                    if viewModel.isPickingWhiteBalance {
+                        WhiteBalancePickerCanvas(image: previewImage) { normalizedPoint in
+                            viewModel.applyWhiteBalanceEyedropper(atNormalizedTopLeft: normalizedPoint)
+                        }
                         .padding(28)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .top) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "eyedropper")
+                                    .foregroundStyle(.orange)
+                                Text("Click any neutral gray or white surface to set White Balance")
+                                    .font(.caption.weight(.medium))
+                                Button("Cancel") {
+                                    viewModel.isPickingWhiteBalance = false
+                                }
+                                .buttonStyle(.link)
+                                .controlSize(.small)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(.top, 12)
+                        }
+                    } else {
+                        Image(nsImage: previewImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .shadow(color: .black.opacity(viewModel.workspaceMode == .darkroom ? 0.55 : 0.32), radius: 16, x: 0, y: 6)
+                            .padding(28)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 } else if viewModel.selectedItem != nil {
                     ProgressView("Rendering preview…")
                 } else {
@@ -131,6 +160,20 @@ struct PreviewCanvasView: View {
 
     private var previewHeaderBar: some View {
         HStack(spacing: 10) {
+            if viewModel.workspaceMode == .darkroom {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        viewModel.showFilmstripInDarkroom.toggle()
+                    }
+                } label: {
+                    Image(systemName: "sidebar.leading")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(viewModel.showFilmstripInDarkroom ? .orange : nil)
+                .help("Toggle photo filmstrip")
+            }
+
             if let item = viewModel.selectedItem {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.filename)
@@ -159,40 +202,39 @@ struct PreviewCanvasView: View {
 
             Spacer(minLength: 8)
 
-            if viewModel.preset.filmFilter != .none {
-                Text(viewModel.preset.filmFilter.displayName)
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.orange.opacity(0.16), in: Capsule())
-                    .lineLimit(1)
-            }
-
-            if viewModel.preset.placement == .burnedIn,
-               let resolved = viewModel.previewResolvedBlendMode {
-                let prefix = viewModel.preset.burnedIn.blendMode == .auto ? "Auto → " : "Blend: "
-                Text("\(prefix)\(resolved.rawValue.capitalized)")
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-                    .lineLimit(1)
-            }
-
-            Picker("Placement", selection: $viewModel.preset.placement) {
-                Text("Polaroid").tag(StampPlacement.borderFrame)
-                Text("Burned-In").tag(StampPlacement.burnedIn)
+            // Workspace Mode Switcher: Stamp vs Darkroom
+            Picker("Mode", selection: $viewModel.workspaceMode) {
+                Label("Stamp", systemImage: "photo.artframe").tag(WorkspaceMode.stamp)
+                Label("Darkroom", systemImage: "slider.horizontal.below.sun.max").tag(WorkspaceMode.darkroom)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .controlSize(.small)
-            .frame(width: 148)
+            .frame(width: 170)
+            .help("Switch between Stamp Mode and Darkroom Editor (⌘D)")
+
+            if viewModel.workspaceMode == .darkroom {
+                Toggle("Frame", isOn: $viewModel.showStampInDarkroom)
+                    .toggleStyle(.button)
+                    .controlSize(.small)
+                    .help("Show or hide Polaroid border & stamp while editing in Darkroom")
+            } else {
+                Picker("Placement", selection: $viewModel.preset.placement) {
+                    Text("Polaroid").tag(StampPlacement.borderFrame)
+                    Text("Burned-In").tag(StampPlacement.burnedIn)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 144)
+            }
 
             HStack(spacing: 4) {
                 Button {
                     viewModel.isComparingSplit.toggle()
                     if viewModel.isComparingSplit {
                         viewModel.isCropping = false
+                        viewModel.isPickingWhiteBalance = false
                     }
                 } label: {
                     Image(systemName: "rectangle.split.2x1")
@@ -375,6 +417,11 @@ struct PreviewCanvasView: View {
     private func installSpacebarPeekMonitors() {
         removeSpacebarPeekMonitors()
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Escape cancels White Balance Eyedropper mode
+            if event.keyCode == 53, viewModel.isPickingWhiteBalance {
+                viewModel.isPickingWhiteBalance = false
+                return nil
+            }
             // Ignore when user is typing in a TextField / NSTextView
             if event.keyCode == 49,
                !(NSApp.keyWindow?.firstResponder is NSTextView),
@@ -405,5 +452,59 @@ struct PreviewCanvasView: View {
             NSEvent.removeMonitor(keyUpMonitor)
             self.keyUpMonitor = nil
         }
+    }
+}
+
+/// Interactive canvas overlay that converts clicks directly onto the fitted photo into
+/// normalized top-left `(0...1, 0...1)` coordinates for the White Balance Eyedropper.
+private struct WhiteBalancePickerCanvas: View {
+    let image: NSImage
+    let onSample: (CGPoint) -> Void
+
+    var body: some View {
+        GeometryReader { container in
+            let imageFrame = fittedFrame(imageSize: image.size, in: container.size)
+
+            ZStack(alignment: .topLeading) {
+                Image(nsImage: image)
+                    .resizable()
+                    .frame(width: imageFrame.width, height: imageFrame.height)
+                    .shadow(color: .black.opacity(0.45), radius: 14, x: 0, y: 6)
+                    .position(x: imageFrame.midX, y: imageFrame.midY)
+                    .onHover { hovering in
+                        if hovering {
+                            NSCursor.crosshair.push()
+                        } else {
+                            NSCursor.pop()
+                        }
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onEnded { value in
+                                guard imageFrame.width > 1, imageFrame.height > 1 else { return }
+                                let nx = (value.location.x - imageFrame.minX) / imageFrame.width
+                                let ny = (value.location.y - imageFrame.minY) / imageFrame.height
+                                guard nx >= 0, nx <= 1, ny >= 0, ny <= 1 else { return }
+                                onSample(CGPoint(x: nx, y: ny))
+                            }
+                    )
+            }
+        }
+    }
+
+    private func fittedFrame(imageSize: CGSize, in containerSize: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0,
+              containerSize.width > 0, containerSize.height > 0 else {
+            return .zero
+        }
+        let scale = min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
+        let w = imageSize.width * scale
+        let h = imageSize.height * scale
+        return CGRect(
+            x: (containerSize.width - w) / 2.0,
+            y: (containerSize.height - h) / 2.0,
+            width: w,
+            height: h
+        )
     }
 }

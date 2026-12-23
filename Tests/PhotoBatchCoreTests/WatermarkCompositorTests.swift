@@ -396,6 +396,87 @@ final class WatermarkCompositorTests: XCTestCase {
         XCTAssertGreaterThan(lowerBlueSum, 0.5, "Low blue channel should concentrate blue histogram energy in lower bins")
     }
 
+    func testFujifilmCaffenolCineStillIlfordAndDarkroomToolkit() throws {
+        // 1. All 19 film stocks (including 10 Fujifilm + CineStill 800T + Ilford HP5 + Caffenol) render cleanly
+        XCTAssertEqual(FilmStyleFilter.stocks(in: .fujifilm).count, 10)
+        XCTAssertTrue(FilmStyleFilter.allCases.contains(.caffenol))
+        XCTAssertTrue(FilmStyleFilter.allCases.contains(.cinestill800T))
+        XCTAssertTrue(FilmStyleFilter.allCases.contains(.ilfordHP5))
+
+        // Caffenol produces warm sepia-tinted coffee monochrome (R > G > B) on a neutral mid-gray image
+        let gray = TestImageFactory.makeSolidImage(width: 200, height: 160, red: 0.5, green: 0.5, blue: 0.5)
+        var caffenolPreset = BatchEditPreset.burnedInOptical
+        caffenolPreset.filmFilter = .caffenol
+        caffenolPreset.filmGrainAmount = 0.0
+        let caffenolRendered = try compositor.renderCGImage(from: gray, metadata: .empty, preset: caffenolPreset)
+        let cafPx = TestImageFactory.samplePixelBottomLeft(in: caffenolRendered, x: 100, y: 80)
+        XCTAssertGreaterThan(cafPx.r, cafPx.g, "Caffenol should have warm sepia red/amber dominance")
+        XCTAssertGreaterThan(cafPx.g, cafPx.b, "Caffenol should suppress blue for coffee-stained warmth")
+
+        // ACROS & Ilford HP5 render colorful inputs into true monochrome (R ≈ G ≈ B)
+        let colorful = TestImageFactory.makeSolidImage(width: 200, height: 160, red: 0.85, green: 0.30, blue: 0.15)
+        for bwStock in [FilmStyleFilter.fujiAcros, .ilfordHP5] {
+            var preset = BatchEditPreset.burnedInOptical
+            preset.filmFilter = bwStock
+            preset.filmGrainAmount = 0.0
+            let rendered = try compositor.renderCGImage(from: colorful, metadata: .empty, preset: preset)
+            let px = TestImageFactory.samplePixelBottomLeft(in: rendered, x: 100, y: 80)
+            XCTAssertLessThanOrEqual(abs(Int(px.r) - Int(px.g)), 3, "\(bwStock) should be monochrome")
+            XCTAssertLessThanOrEqual(abs(Int(px.g) - Int(px.b)), 3, "\(bwStock) should be monochrome")
+        }
+
+        // 2. Flip Horizontal mirrors left and right halves accurately
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CGContext(
+            data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 200 * 4,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        ctx.setFillColor(red: 0.9, green: 0.1, blue: 0.1, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 100)) // Left half red
+        ctx.setFillColor(red: 0.1, green: 0.1, blue: 0.9, alpha: 1.0)
+        ctx.fill(CGRect(x: 100, y: 0, width: 100, height: 100)) // Right half blue
+        let splitImg = ctx.makeImage()!
+
+        var flipPreset = BatchEditPreset.burnedInOptical
+        flipPreset.rotation = RotationDelta(flipHorizontal: true)
+        let flipped = try compositor.renderCGImage(from: splitImg, metadata: .empty, preset: flipPreset)
+        let flippedLeft = TestImageFactory.samplePixelBottomLeft(in: flipped, x: 25, y: 50)
+        let flippedRight = TestImageFactory.samplePixelBottomLeft(in: flipped, x: 175, y: 50)
+        XCTAssertGreaterThan(flippedLeft.b, 180, "Horizontal flip should move blue half to the left")
+        XCTAssertGreaterThan(flippedRight.r, 180, "Horizontal flip should move red half to the right")
+
+        // 3. White Balance Eyedropper solver cools warm casts and adds magenta for green casts
+        let warmSample = RGBAColor(red: 0.85, green: 0.72, blue: 0.55)
+        let warmDeltas = ImageAdjustmentPipeline.whiteBalanceDelta(forSampledColor: warmSample)
+        XCTAssertLessThan(warmDeltas.temperatureDelta, 0, "Warm sample should suggest cooling temperature delta")
+
+        let greenSample = RGBAColor(red: 0.50, green: 0.75, blue: 0.50)
+        let greenDeltas = ImageAdjustmentPipeline.whiteBalanceDelta(forSampledColor: greenSample)
+        XCTAssertGreaterThan(greenDeltas.tintDelta, 0, "Green sample should suggest positive magenta tint delta")
+
+        // 4. Snapseed-style Clarity, Sharpening, Split Toning, Halation, Vignette & Auto Enhance run cleanly
+        var darkroomPreset = BatchEditPreset.burnedInOptical
+        darkroomPreset.tonalAdjustments = TonalAdjustments(
+            vibrance: 0.25,
+            tintDelta: 8,
+            whites: 0.08,
+            blacks: -0.05,
+            clarity: 0.65,
+            sharpness: 0.5,
+            halation: 0.45,
+            vignette: 0.4,
+            splitToneHighlightHex: "#FFD199",
+            splitToneHighlightStrength: 0.35,
+            splitToneShadowHex: "#4A7C89",
+            splitToneShadowStrength: 0.35,
+            autoEnhance: true
+        )
+        let darkroomOut = try compositor.renderCGImage(from: splitImg, metadata: .empty, preset: darkroomPreset)
+        XCTAssertEqual(darkroomOut.width, 200)
+        XCTAssertEqual(darkroomOut.height, 100)
+        XCTAssertGreaterThan(TestImageFactory.countDifferingPixels(between: splitImg, and: darkroomOut), 500)
+    }
+
     func testRotationDeltasTonalAdjustmentsAndFontFallback() throws {
         let source = TestImageFactory.makeSolidImage(width: 600, height: 400, red: 0.3, green: 0.3, blue: 0.3)
 

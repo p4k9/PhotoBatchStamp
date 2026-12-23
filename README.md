@@ -48,10 +48,13 @@ Grab the ready-to-run macOS app from [**GitHub Releases**](https://github.com/p4
   - Reads ISO, aperture, shutter speed, capture date, camera model, lens model, and focal length via `ImageIO` with safe APEX/TIFF fallbacks.
   - Defaults to `Menlo-Regular` with uppercase `ISO`; supports `YYYY-MM-DD`, `MM/DD/YYYY`, `Dec 19, 2026`, `YYYY/MM/DD`, `DD.MM.YYYY`, and custom per-photo date overrides.
   - Caption aligns **left**, optional EXIF/custom date centers in the **middle**, and camera/exposure data pushes **right** on a single horizontal line.
-- **Photo Editing, Cropping, Histogram & Film Style Filters**
-  - Interactive manual crop overlay (`Original`, `Free`, `1:1`, `4:3`, `3:2`, `4:5`, `16:9`) plus single & batch **AI Auto-Crop** powered by Apple Vision saliency & face detection.
-  - Rotation deltas (`90°` turns + inscribed auto-trim straighten), tonal sliders with live 64-bin RGB/luminance histogram, **Before / After** split comparison (`\` or hold Spacebar), Undo/Redo (`⌘Z` / `⇧⌘Z`), Copy/Paste edits (`⌥⌘C` / `⌥⌘V`), and **Reset to Original** (`⌥⌘R`).
-  - 6 Kodak-inspired analog film style filters with adjustable strength and independent film grain slider: **Kodak Gold 200**, **UltraMax 400**, **Portra 400**, **Portra 800**, **Tri-X 400**, and **Ektachrome E100**.
+- **Dedicated Darkroom Mode (`⌘D`) & Pro Editing Toolkit**
+  - Switch into an obsidian, distraction-free **Darkroom Mode** with warm safe-light accents, optional filmstrip collapse, live 64-bin RGB/luminance histogram, **Before / After** split comparison (`\` or hold Spacebar), Undo/Redo (`⌘Z` / `⇧⌘Z`), Copy/Paste edits (`⌥⌘C` / `⌥⌘V`), and **Reset to Original** (`⌥⌘R`).
+  - **19 Analog Film Simulations** with adjustable strength and independent film grain slider:
+    - **Fujifilm-Inspired (10):** Classic Chrome, Classic Neg., Velvia, Provia, Astia, PRO Neg. Hi, ETERNA, ACROS, Nostalgic Neg., REALA ACE
+    - **Kodak-Inspired (6):** Gold 200, UltraMax 400, Portra 400, Portra 800, Tri-X 400, Ektachrome E100
+    - **Cult & Experimental (3):** CineStill 800T (with red-orange halation), Ilford HP5 Plus 400, **Caffenol** (coffee-developed sepia monochrome)
+  - **Full Darkroom Controls:** One-click **Auto Enhance** (`⌥⌘E`), click-to-sample **White Balance Eyedropper** (`⌥⌘W`), Warmth & Green↔Magenta Tint, Vibrance, Blacks & Whites points, Snapseed-style **Structure / Clarity** & **Sharpening**, **Halation / Bloom**, **Lens Vignette**, **Split Toning** (Highlights & Shadows), Flip H/V, interactive manual crop, single & batch **Vision AI Auto-Crop**, and inscribed auto-trim straighten.
 - **Saved Presets, Curation & Social/Print Export**
   - Save, load, delete, and import/export custom JSON presets.
   - Pick flags (`⌥⌘P`), 5-star ratings (`⌘1`–`⌘5`), filmstrip filtering (`All` / `Picked` / `Rated`), and **Export Picked Only**.
@@ -67,6 +70,8 @@ Grab the ready-to-run macOS app from [**GitHub Releases**](https://github.com/p4
 | Export Current Photo | `⌘E` |
 | Export Batch | `⇧⌘E` |
 | Undo / Redo | `⌘Z` / `⇧⌘Z` |
+| Toggle Darkroom Editor | `⌘D` |
+| Auto Enhance / WB Eyedropper | `⌥⌘E` / `⌥⌘W` |
 | Before / After Split Compare | `\` *(or hold `Space` to peek Original)* |
 | Toggle Crop Mode | `⌘K` |
 | AI Auto-Crop | `⇧⌘A` |

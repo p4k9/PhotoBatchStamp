@@ -4,18 +4,31 @@ import XCTest
 final class BatchEditPresetTests: XCTestCase {
     func testCodableRoundTripPreservesAllProperties() throws {
         let original = BatchEditPreset(
-            rotation: RotationDelta(quarterTurns: 1, fineDegrees: -2.5),
+            rotation: RotationDelta(quarterTurns: 1, fineDegrees: -2.5, flipHorizontal: true, flipVertical: false),
             crop: NormalizedCropRect(x: 0.1, y: 0.15, width: 0.7, height: 0.65),
             tonalAdjustments: TonalAdjustments(
                 exposureEV: 0.45,
                 brightness: 0.05,
                 contrast: 1.15,
                 saturation: 0.9,
+                vibrance: 0.25,
                 temperatureDelta: 350,
+                tintDelta: -12,
                 highlights: 0.85,
-                shadows: 0.2
+                shadows: 0.2,
+                whites: 0.08,
+                blacks: -0.05,
+                clarity: 0.4,
+                sharpness: 0.3,
+                halation: 0.25,
+                vignette: 0.2,
+                splitToneHighlightHex: "#FFE0AA",
+                splitToneHighlightStrength: 0.35,
+                splitToneShadowHex: "#2F5E6D",
+                splitToneShadowStrength: 0.3,
+                autoEnhance: true
             ),
-            filmFilter: .portra400,
+            filmFilter: .fujiClassicChrome,
             filmFilterIntensity: 0.75,
             filmGrainAmount: 0.45,
             fontName: "Menlo-Bold",
@@ -186,5 +199,20 @@ final class BatchEditPresetTests: XCTestCase {
         // Delete original
         try store.delete(id: saved.id)
         XCTAssertEqual(store.loadAll().count, 1)
+    }
+
+    func testBackwardsCompatibleDecodingForV1TonalAndRotationJSON() throws {
+        let legacyRotationJSON = Data(#"{"quarterTurns":1,"fineDegrees":2.0}"#.utf8)
+        let decodedRotation = try JSONDecoder().decode(RotationDelta.self, from: legacyRotationJSON)
+        XCTAssertEqual(decodedRotation.quarterTurns, 1)
+        XCTAssertFalse(decodedRotation.flipHorizontal)
+        XCTAssertFalse(decodedRotation.flipVertical)
+
+        let legacyTonalJSON = Data(#"{"exposureEV":0.5,"brightness":0,"contrast":1.1,"saturation":1.0,"temperatureDelta":0,"highlights":1.0,"shadows":0}"#.utf8)
+        let decodedTonal = try JSONDecoder().decode(TonalAdjustments.self, from: legacyTonalJSON)
+        XCTAssertEqual(decodedTonal.exposureEV, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(decodedTonal.clarity, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(decodedTonal.sharpness, 0.0, accuracy: 1e-6)
+        XCTAssertFalse(decodedTonal.autoEnhance)
     }
 }

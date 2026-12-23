@@ -12,14 +12,30 @@ import UniformTypeIdentifiers
 @Observable
 final class PhotoBatchViewModel {
     // MARK: - Core State
+    var workspaceMode: WorkspaceMode = .stamp {
+        didSet {
+            if workspaceMode != oldValue {
+                isPickingWhiteBalance = false
+                if workspaceMode == .darkroom {
+                    schedulePreviewRender(immediate: true)
+                }
+            }
+        }
+    }
+    var showStampInDarkroom: Bool = false
+    var showFilmstripInDarkroom: Bool = false
+    var isPickingWhiteBalance: Bool = false
+
     var items: [PhotoItem] = []
     var filmstripFilter: FilmstripFilter = .all
     var selectedItemID: UUID? {
         didSet {
             if selectedItemID != oldValue {
                 isCropping = false
+                isPickingWhiteBalance = false
                 uncroppedPreviewImage = nil
                 originalPreviewImage = nil
+                darkroomPhotoImage = nil
                 syncDraftCropFromSelected()
                 schedulePreviewRender(immediate: true)
             }
@@ -42,6 +58,7 @@ final class PhotoBatchViewModel {
 
     // MARK: - Preview & Comparison State
     var previewImage: NSImage?
+    var darkroomPhotoImage: NSImage?
     var originalPreviewImage: NSImage?
     var uncroppedPreviewImage: NSImage?
     var previewHistogram: ImageHistogram = .empty
@@ -220,6 +237,13 @@ final class PhotoBatchViewModel {
             return explicit
         }
         return FilmFilterProcessor.defaultGrainAmount(for: preset.filmFilter) * preset.filmFilterIntensity
+    }
+
+    var activePreviewImage: NSImage? {
+        if workspaceMode == .darkroom && !showStampInDarkroom {
+            return darkroomPhotoImage ?? previewImage
+        }
+        return previewImage
     }
 
     var selectedPhotoHasCrop: Bool {
@@ -655,6 +679,61 @@ final class PhotoBatchViewModel {
         }
     }
 
+    // MARK: - Darkroom Tools (Flip, Auto Enhance, White Balance Eyedropper)
+
+    func toggleFlipHorizontal() {
+        pushUndoCheckpoint()
+        isApplyingHistory = true
+        preset.rotation.flipHorizontal.toggle()
+        isApplyingHistory = false
+        schedulePreviewRender(immediate: true)
+    }
+
+    func toggleFlipVertical() {
+        pushUndoCheckpoint()
+        isApplyingHistory = true
+        preset.rotation.flipVertical.toggle()
+        isApplyingHistory = false
+        schedulePreviewRender(immediate: true)
+    }
+
+    func toggleAutoEnhance() {
+        pushUndoCheckpoint()
+        isApplyingHistory = true
+        preset.tonalAdjustments.autoEnhance.toggle()
+        isApplyingHistory = false
+        schedulePreviewRender(immediate: true)
+        statusBanner = preset.tonalAdjustments.autoEnhance
+            ? "Auto Enhance enabled."
+            : "Auto Enhance disabled."
+    }
+
+    /// Samples a 5×5 neighborhood at normalized top-left `(nx, ny)` on the neutral ungraded photo
+    /// and updates White Balance Warmth + Tint to neutralize that pixel.
+    func applyWhiteBalanceEyedropper(atNormalizedTopLeft point: CGPoint) {
+        guard let sourceImage = originalPreviewImage,
+              let cgImage = sourceImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            isPickingWhiteBalance = false
+            return
+        }
+
+        let sampled = Self.sampleAverageColor(in: cgImage, normalizedTopLeft: point, patchRadius: 2)
+        let deltas = ImageAdjustmentPipeline.whiteBalanceDelta(forSampledColor: sampled)
+
+        pushUndoCheckpoint()
+        isApplyingHistory = true
+        preset.tonalAdjustments.temperatureDelta = deltas.temperatureDelta
+        preset.tonalAdjustments.tintDelta = deltas.tintDelta
+        isApplyingHistory = false
+        isPickingWhiteBalance = false
+        schedulePreviewRender(immediate: true)
+        statusBanner = String(
+            format: "White balance neutralized (%+.0fK, Tint %+.0f).",
+            deltas.temperatureDelta,
+            deltas.tintDelta
+        )
+    }
+
     // MARK: - Per-Photo Overrides & Reset to Original
 
     func rotateSelectedPhoto(quarterTurnsDelta: Int) {
@@ -911,6 +990,7 @@ final class PhotoBatchViewModel {
             let rendered: (
                 sourceCI: CIImage,
                 cgImage: CGImage,
+                darkroomCG: CGImage?,
                 originalCG: CGImage?,
                 uncroppedCG: CGImage?,
                 histogram: ImageHistogram,
@@ -936,8 +1016,8 @@ final class PhotoBatchViewModel {
 
                 let originalCG: CGImage? = needsOriginal ? compositor.renderCIImage(sourceCI) : nil
 
-                // Compute histogram on the adjusted photo pixels (excluding Polaroid border white margin).
-                let adjustedForHistogram = pipeline.apply(
+                // Compute adjusted photo once for both live RGB histogram and border-free Darkroom preview.
+                let adjustedForDarkroom = pipeline.apply(
                     to: sourceCI,
                     rotation: effective.rotation,
                     crop: effective.crop,
@@ -946,7 +1026,8 @@ final class PhotoBatchViewModel {
                     filmFilterIntensity: effective.filmFilterIntensity,
                     filmGrainAmount: effective.filmGrainAmount
                 )
-                let histogram = histogramCalc.compute(for: adjustedForHistogram, binCount: 64)
+                let histogram = histogramCalc.compute(for: adjustedForDarkroom, binCount: 64)
+                let darkroomCG = compositor.renderCIImage(adjustedForDarkroom)
 
                 var uncroppedCG: CGImage?
                 if needsUncropped {
@@ -962,7 +1043,7 @@ final class PhotoBatchViewModel {
                     uncroppedCG = compositor.renderCIImage(uncroppedCI)
                 }
 
-                return (sourceCI, cg, originalCG, uncroppedCG, histogram, compositeResult.resolvedBlendMode, compositeResult.geometry.canvasSize)
+                return (sourceCI, cg, darkroomCG, originalCG, uncroppedCG, histogram, compositeResult.resolvedBlendMode, compositeResult.geometry.canvasSize)
             }.value
 
             guard !Task.isCancelled else { return }
@@ -974,6 +1055,12 @@ final class PhotoBatchViewModel {
                     cgImage: rendered.cgImage,
                     size: NSSize(width: rendered.cgImage.width, height: rendered.cgImage.height)
                 )
+                if let darkroomCG = rendered.darkroomCG {
+                    self.darkroomPhotoImage = NSImage(
+                        cgImage: darkroomCG,
+                        size: NSSize(width: darkroomCG.width, height: darkroomCG.height)
+                    )
+                }
                 if let originalCG = rendered.originalCG {
                     self.originalPreviewImage = NSImage(
                         cgImage: originalCG,
@@ -1228,6 +1315,57 @@ final class PhotoBatchViewModel {
         utcComps.day = comps.day
         utcComps.hour = 12
         return utcCal.date(from: utcComps) ?? localDate
+    }
+
+    nonisolated private static func sampleAverageColor(
+        in cgImage: CGImage,
+        normalizedTopLeft point: CGPoint,
+        patchRadius: Int
+    ) -> RGBAColor {
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { return .white }
+
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &bytes,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return .white
+        }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        let cx = max(0, min(width - 1, Int((Double(point.x) * Double(width)).rounded())))
+        let cy = max(0, min(height - 1, Int((Double(point.y) * Double(height)).rounded())))
+
+        var rSum = 0.0
+        var gSum = 0.0
+        var bSum = 0.0
+        var count = 0
+
+        for y in max(0, cy - patchRadius)...min(height - 1, cy + patchRadius) {
+            for x in max(0, cx - patchRadius)...min(width - 1, cx + patchRadius) {
+                let idx = (y * width + x) * 4
+                rSum += Double(bytes[idx]) / 255.0
+                gSum += Double(bytes[idx + 1]) / 255.0
+                bSum += Double(bytes[idx + 2]) / 255.0
+                count += 1
+            }
+        }
+
+        guard count > 0 else { return .white }
+        return RGBAColor(
+            red: CGFloat(rSum / Double(count)),
+            green: CGFloat(gSum / Double(count)),
+            blue: CGFloat(bSum / Double(count)),
+            alpha: 1.0
+        )
     }
 
     nonisolated private static func loadDownscaledCGImage(from source: CGImageSource, maxPixelSize: Int) -> CGImage? {

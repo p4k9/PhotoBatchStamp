@@ -3,6 +3,18 @@ import CoreGraphics
 import Foundation
 import PhotoBatchCore
 
+enum WorkspaceMode: String, CaseIterable, Equatable, Hashable {
+    case stamp
+    case darkroom
+
+    var displayName: String {
+        switch self {
+        case .stamp: return "Stamp"
+        case .darkroom: return "Darkroom"
+        }
+    }
+}
+
 enum FilmstripFilter: String, CaseIterable, Equatable, Hashable {
     case all
     case picked

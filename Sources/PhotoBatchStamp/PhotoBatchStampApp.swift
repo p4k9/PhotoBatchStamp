@@ -127,6 +127,15 @@ struct PhotoBatchStampApp: App {
             }
 
             CommandMenu("Photo") {
+                Button(viewModel.workspaceMode == .darkroom ? "Switch to Stamp Mode" : "Open Darkroom Editor") {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        viewModel.workspaceMode = (viewModel.workspaceMode == .darkroom) ? .stamp : .darkroom
+                    }
+                }
+                .keyboardShortcut("d", modifiers: [.command])
+
+                Divider()
+
                 Button("Previous Photo") {
                     viewModel.selectPreviousItem()
                 }
@@ -137,6 +146,33 @@ struct PhotoBatchStampApp: App {
                     viewModel.selectNextItem()
                 }
                 .keyboardShortcut(.rightArrow, modifiers: [.command])
+                .disabled(viewModel.selectedItem == nil)
+
+                Divider()
+
+                Button("Auto Enhance") {
+                    viewModel.toggleAutoEnhance()
+                }
+                .keyboardShortcut("e", modifiers: [.command, .option])
+                .disabled(viewModel.selectedItem == nil)
+
+                Button("White Balance Eyedropper") {
+                    if viewModel.workspaceMode != .darkroom {
+                        viewModel.workspaceMode = .darkroom
+                    }
+                    viewModel.isPickingWhiteBalance.toggle()
+                }
+                .keyboardShortcut("w", modifiers: [.command, .option])
+                .disabled(viewModel.selectedItem == nil)
+
+                Button("Flip Horizontal") {
+                    viewModel.toggleFlipHorizontal()
+                }
+                .disabled(viewModel.selectedItem == nil)
+
+                Button("Flip Vertical") {
+                    viewModel.toggleFlipVertical()
+                }
                 .disabled(viewModel.selectedItem == nil)
 
                 Divider()
@@ -241,13 +277,20 @@ private struct MainWorkspaceView: View {
 
     var body: some View {
         HSplitView {
-            FilmstripSidebarView(viewModel: viewModel)
-                .frame(minWidth: 210, idealWidth: 240, maxWidth: 320)
+            if viewModel.workspaceMode == .stamp || viewModel.showFilmstripInDarkroom {
+                FilmstripSidebarView(viewModel: viewModel)
+                    .frame(minWidth: 210, idealWidth: 240, maxWidth: 320)
+            }
 
             PreviewCanvasView(viewModel: viewModel)
                 .frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
 
-            InspectorView(viewModel: viewModel)
+            if viewModel.workspaceMode == .darkroom {
+                DarkroomInspectorView(viewModel: viewModel)
+            } else {
+                InspectorView(viewModel: viewModel)
+            }
         }
+        .preferredColorScheme(viewModel.workspaceMode == .darkroom ? .dark : nil)
     }
 }

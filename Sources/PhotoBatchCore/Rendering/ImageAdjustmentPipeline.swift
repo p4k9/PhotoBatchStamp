@@ -2,7 +2,8 @@ import CoreGraphics
 import CoreImage
 import Foundation
 
-/// Applies rotation deltas, optional crop, basic tonal adjustments, and film style filters to a `CIImage`.
+/// Applies rotation/flip deltas, optional crop, darkroom tonal/detail/split-tone adjustments,
+/// and film style/grain filters to a `CIImage`.
 public struct ImageAdjustmentPipeline: Sendable {
     private let filmFilterProcessor: FilmFilterProcessor
 
@@ -10,8 +11,8 @@ public struct ImageAdjustmentPipeline: Sendable {
         self.filmFilterProcessor = filmFilterProcessor
     }
 
-    /// Applies rotation, optional normalized crop, tonal adjustments, and optional film style/grain filter,
-    /// normalizing the output origin to `(0, 0)`.
+    /// Applies rotation/flip, optional normalized crop, darkroom tonal/detail adjustments,
+    /// and optional film style/grain filter, normalizing the output origin to `(0, 0)`.
     public func apply(
         to image: CIImage,
         rotation: RotationDelta,
@@ -56,12 +57,19 @@ public struct ImageAdjustmentPipeline: Sendable {
         return normalizeOrigin(cropped)
     }
 
-    /// Applies clockwise rotation (90-degree quarter turns plus fine straighten degrees).
+    /// Applies horizontal/vertical mirror flips, 90-degree quarter turns, and inscribed auto-trimmed straightening.
     public func applyRotation(_ rotation: RotationDelta, to image: CIImage) -> CIImage {
         guard !rotation.isIdentity else { return normalizeOrigin(image) }
         var current = normalizeOrigin(image)
 
-        // Apply exact integer transforms for quarter turns to avoid floating-point extent drift.
+        // 1. Apply horizontal / vertical mirror flips first
+        if rotation.flipHorizontal || rotation.flipVertical {
+            let sx: CGFloat = rotation.flipHorizontal ? -1.0 : 1.0
+            let sy: CGFloat = rotation.flipVertical ? -1.0 : 1.0
+            current = normalizeOrigin(current.transformed(by: CGAffineTransform(scaleX: sx, y: sy)))
+        }
+
+        // 2. Apply exact integer transforms for quarter turns to avoid floating-point extent drift.
         let turns = rotation.normalizedQuarterTurns
         if turns != 0 {
             let w = current.extent.width
@@ -80,17 +88,13 @@ public struct ImageAdjustmentPipeline: Sendable {
             current = normalizeOrigin(current.transformed(by: quarterTransform))
         }
 
+        // 3. Apply fine straighten rotation and trim strictly inside original photo constraints.
         if abs(rotation.fineDegrees) >= 1e-6 {
             let origW = current.extent.width
             let origH = current.extent.height
-            // In CoreImage (bottom-left origin), positive affine angle rotates counter-clockwise,
-            // so clockwise rotation uses a negative angle.
             let radians = -CGFloat(rotation.fineDegrees * .pi / 180.0)
             let rotated = current.transformed(by: CGAffineTransform(rotationAngle: radians))
 
-            // Trim cleanly to the largest inscribed axis-aligned rectangle with the original
-            // aspect ratio so straightening never leaves empty corner wedges or exceeds the
-            // original photo dimensions.
             let trimmedRect = Self.inscribedStraightenedRect(
                 originalSize: CGSize(width: origW, height: origH),
                 rotatedExtent: rotated.extent,
@@ -128,7 +132,6 @@ public struct ImageAdjustmentPipeline: Sendable {
         let scaleY = h / (w * sinA + h * cosA)
         let scale = max(0.05, min(1.0, min(scaleX, scaleY)))
 
-        // Use floor so sub-pixel rounding never extends outside the rotated opaque image boundary.
         let trimmedW = max(1.0, floor(w * scale))
         let trimmedH = max(1.0, floor(h * scale))
         let originX = (rotatedExtent.midX - CGFloat(trimmedW) / 2.0).rounded()
@@ -136,11 +139,46 @@ public struct ImageAdjustmentPipeline: Sendable {
         return CGRect(x: originX, y: originY, width: CGFloat(trimmedW), height: CGFloat(trimmedH))
     }
 
-    /// Applies basic tonal adjustments (`CIExposureAdjust`, `CIColorControls`, `CITemperatureAndTint`, `CIHighlightShadowAdjust`).
+    /// Computes neutralizing white-balance temperature (Kelvin delta) and tint shifts
+    /// from a sampled sRGB pixel that should appear neutral gray/white.
+    public static func whiteBalanceDelta(forSampledColor color: RGBAColor) -> (temperatureDelta: Double, tintDelta: Double) {
+        let r = max(0.02, Double(color.red))
+        let g = max(0.02, Double(color.green))
+        let b = max(0.02, Double(color.blue))
+
+        // Red > Blue -> scene is warm -> apply negative temperature delta to cool it.
+        // Blue > Red -> scene is cool -> apply positive temperature delta to warm it.
+        let rbBalance = (b - r) / (r + b)
+        let tempDelta = max(-1800.0, min(1800.0, rbBalance * 4200.0))
+
+        // Green > average(R, B) -> green cast -> apply positive tint delta (magenta).
+        let rbAvg = (r + b) * 0.5
+        let gmBalance = (g - rbAvg) / (g + rbAvg)
+        let tintDelta = max(-100.0, min(100.0, gmBalance * 220.0))
+
+        return (tempDelta.rounded(), tintDelta.rounded())
+    }
+
+    /// Applies full darkroom adjustments (auto-enhance, exposure, white balance, tone points,
+    /// highlights/shadows, color controls, vibrance, Snapseed-style structure/clarity, sharpening,
+    /// split toning, halation, and vignette).
     public func applyTonalAdjustments(_ adjustments: TonalAdjustments, to image: CIImage) -> CIImage {
         guard !adjustments.isIdentity else { return image }
+        let extent = image.extent
         var output = image
 
+        // 1. Optional CoreImage Auto Enhance pass
+        if adjustments.autoEnhance {
+            let filters = output.autoAdjustmentFilters(options: [.redEye: false])
+            for filter in filters {
+                filter.setValue(output, forKey: kCIInputImageKey)
+                if let result = filter.outputImage {
+                    output = result.cropped(to: extent)
+                }
+            }
+        }
+
+        // 2. Exposure
         if abs(adjustments.exposureEV) > 1e-6,
            let filter = CIFilter(name: "CIExposureAdjust") {
             filter.setValue(output, forKey: kCIInputImageKey)
@@ -150,6 +188,57 @@ public struct ImageAdjustmentPipeline: Sendable {
             }
         }
 
+        // 3. White Balance (Temperature + Tint)
+        if abs(adjustments.temperatureDelta) > 1e-6 || abs(adjustments.tintDelta) > 1e-6,
+           let filter = CIFilter(name: "CITemperatureAndTint") {
+            let baseTemp = 6500.0
+            let neutralTemp = max(2000.0, min(15000.0, baseTemp + adjustments.temperatureDelta))
+            let neutralTint = max(-150.0, min(150.0, adjustments.tintDelta))
+            filter.setValue(output, forKey: kCIInputImageKey)
+            filter.setValue(CIVector(x: CGFloat(neutralTemp), y: CGFloat(neutralTint)), forKey: "inputNeutral")
+            filter.setValue(CIVector(x: CGFloat(baseTemp), y: 0), forKey: "inputTargetNeutral")
+            if let result = filter.outputImage {
+                output = result
+            }
+        }
+
+        // 4. Highlights & Shadows
+        let needsHighlightShadow = abs(adjustments.highlights - 1.0) > 1e-6
+            || abs(adjustments.shadows) > 1e-6
+        if needsHighlightShadow,
+           let filter = CIFilter(name: "CIHighlightShadowAdjust") {
+            filter.setValue(output, forKey: kCIInputImageKey)
+            filter.setValue(max(0.0, min(1.0, adjustments.highlights)), forKey: "inputHighlightAmount")
+            filter.setValue(max(-1.0, min(1.0, adjustments.shadows)), forKey: "inputShadowAmount")
+            if let result = filter.outputImage {
+                output = result
+            }
+        }
+
+        // 5. Blacks & Whites endpoint shaping via CIToneCurve
+        if abs(adjustments.blacks) > 1e-6 || abs(adjustments.whites) > 1e-6,
+           let curve = CIFilter(name: "CIToneCurve") {
+            let b = max(-0.25, min(0.25, adjustments.blacks))
+            let w = max(-0.25, min(0.25, adjustments.whites))
+            // Positive blacks lifts black floor; negative blacks crushes black point inward.
+            let p0 = b >= 0 ? CGPoint(x: 0.0, y: b * 0.5) : CGPoint(x: -b * 0.45, y: 0.0)
+            let p1 = CGPoint(x: 0.25, y: max(0.02, min(0.45, 0.25 + b * 0.35)))
+            let p2 = CGPoint(x: 0.50, y: 0.50)
+            let p3 = CGPoint(x: 0.75, y: max(0.55, min(0.98, 0.75 + w * 0.35)))
+            let p4 = w >= 0 ? CGPoint(x: max(0.75, 1.0 - w * 0.45), y: 1.0) : CGPoint(x: 1.0, y: max(0.75, 1.0 + w * 0.5))
+
+            curve.setValue(output, forKey: kCIInputImageKey)
+            curve.setValue(CIVector(cgPoint: p0), forKey: "inputPoint0")
+            curve.setValue(CIVector(cgPoint: p1), forKey: "inputPoint1")
+            curve.setValue(CIVector(cgPoint: p2), forKey: "inputPoint2")
+            curve.setValue(CIVector(cgPoint: p3), forKey: "inputPoint3")
+            curve.setValue(CIVector(cgPoint: p4), forKey: "inputPoint4")
+            if let result = curve.outputImage {
+                output = result
+            }
+        }
+
+        // 6. Brightness, Contrast & Saturation
         let needsColorControls = abs(adjustments.brightness) > 1e-6
             || abs(adjustments.contrast - 1.0) > 1e-6
             || abs(adjustments.saturation - 1.0) > 1e-6
@@ -164,31 +253,170 @@ public struct ImageAdjustmentPipeline: Sendable {
             }
         }
 
-        if abs(adjustments.temperatureDelta) > 1e-6,
-           let filter = CIFilter(name: "CITemperatureAndTint") {
-            let baseTemp = 6500.0
-            let neutralTemp = max(2000.0, min(15000.0, baseTemp + adjustments.temperatureDelta))
+        // 7. Vibrance (protects skin tones better than raw saturation)
+        if abs(adjustments.vibrance) > 1e-6,
+           let filter = CIFilter(name: "CIVibrance") {
             filter.setValue(output, forKey: kCIInputImageKey)
-            filter.setValue(CIVector(x: CGFloat(neutralTemp), y: 0), forKey: "inputNeutral")
-            filter.setValue(CIVector(x: CGFloat(baseTemp), y: 0), forKey: "inputTargetNeutral")
+            filter.setValue(max(-1.0, min(1.0, adjustments.vibrance)), forKey: "inputAmount")
             if let result = filter.outputImage {
                 output = result
             }
         }
 
-        let needsHighlightShadow = abs(adjustments.highlights - 1.0) > 1e-6
-            || abs(adjustments.shadows) > 1e-6
-        if needsHighlightShadow,
-           let filter = CIFilter(name: "CIHighlightShadowAdjust") {
-            filter.setValue(output, forKey: kCIInputImageKey)
-            filter.setValue(max(0.0, min(1.0, adjustments.highlights)), forKey: "inputHighlightAmount")
-            filter.setValue(max(-1.0, min(1.0, adjustments.shadows)), forKey: "inputShadowAmount")
-            if let result = filter.outputImage {
+        // 8. Snapseed-Style Structure / Clarity (midtone local micro-contrast)
+        if abs(adjustments.clarity) > 1e-6 {
+            output = applyClarityStructure(adjustments.clarity, to: output, extent: extent)
+        }
+
+        // 9. Luminance Sharpening
+        if adjustments.sharpness > 1e-6,
+           let sharpen = CIFilter(name: "CISharpenLuminance") {
+            sharpen.setValue(output, forKey: kCIInputImageKey)
+            sharpen.setValue(min(1.0, adjustments.sharpness) * 1.45, forKey: kCIInputSharpnessKey)
+            sharpen.setValue(1.6, forKey: kCIInputRadiusKey)
+            if let result = sharpen.outputImage {
                 output = result
             }
         }
 
-        return output.cropped(to: image.extent)
+        // 10. Split Toning (independent Highlight & Shadow tinting)
+        if adjustments.splitToneHighlightStrength > 1e-6 || adjustments.splitToneShadowStrength > 1e-6 {
+            output = applySplitToning(
+                to: output,
+                extent: extent,
+                highlightHex: adjustments.splitToneHighlightHex,
+                highlightStrength: adjustments.splitToneHighlightStrength,
+                shadowHex: adjustments.splitToneShadowHex,
+                shadowStrength: adjustments.splitToneShadowStrength
+            )
+        }
+
+        // 11. Analog Highlight Halation / Bloom
+        if adjustments.halation > 1e-6 {
+            output = filmFilterProcessor.applyHalation(to: output, extent: extent, strength: adjustments.halation)
+        }
+
+        // 12. Optical Lens Vignette
+        if adjustments.vignette > 1e-6,
+           let vignette = CIFilter(name: "CIVignette") {
+            vignette.setValue(output, forKey: kCIInputImageKey)
+            vignette.setValue(min(1.0, adjustments.vignette) * 1.65, forKey: kCIInputIntensityKey)
+            vignette.setValue(1.35, forKey: kCIInputRadiusKey)
+            if let result = vignette.outputImage {
+                output = result
+            }
+        }
+
+        return output.cropped(to: extent)
+    }
+
+    // MARK: - Detail & Darkroom Helpers
+
+    /// Snapseed-inspired Structure / Clarity:
+    /// Positive values boost broad midtone local contrast + crisp texture; negative values create soft diffusion.
+    private func applyClarityStructure(_ clarity: Double, to image: CIImage, extent: CGRect) -> CIImage {
+        let clamped = max(-1.0, min(1.0, clarity))
+        let refEdge = max(100.0, Double(min(extent.width, extent.height)))
+
+        if clamped > 0 {
+            var out = image
+            // Broad midtone local contrast pass (Snapseed Structure)
+            if let structure = CIFilter(name: "CIUnsharpMask") {
+                structure.setValue(out, forKey: kCIInputImageKey)
+                structure.setValue(max(10.0, refEdge * 0.024), forKey: kCIInputRadiusKey)
+                structure.setValue(clamped * 0.72, forKey: kCIInputIntensityKey)
+                if let result = structure.outputImage {
+                    out = result.cropped(to: extent)
+                }
+            }
+            // Fine tactile texture micro-contrast pass
+            if let detail = CIFilter(name: "CIUnsharpMask") {
+                detail.setValue(out, forKey: kCIInputImageKey)
+                detail.setValue(max(2.0, refEdge * 0.004), forKey: kCIInputRadiusKey)
+                detail.setValue(clamped * 0.28, forKey: kCIInputIntensityKey)
+                if let result = detail.outputImage {
+                    out = result.cropped(to: extent)
+                }
+            }
+            return out
+        } else {
+            // Negative clarity: soft Orton-like atmospheric diffusion
+            let soften = -clamped
+            guard let blur = CIFilter(name: "CIGaussianBlur") else { return image }
+            blur.setValue(image.clampedToExtent(), forKey: kCIInputImageKey)
+            blur.setValue(max(4.0, refEdge * 0.014), forKey: kCIInputRadiusKey)
+            guard let blurred = blur.outputImage?.cropped(to: extent),
+                  let dissolve = CIFilter(name: "CIDissolveTransition") else {
+                return image
+            }
+            dissolve.setValue(image, forKey: kCIInputImageKey)
+            dissolve.setValue(blurred, forKey: kCIInputTargetImageKey)
+            dissolve.setValue(soften * 0.45, forKey: kCIInputTimeKey)
+            return (dissolve.outputImage ?? image).cropped(to: extent)
+        }
+    }
+
+    private func applySplitToning(
+        to image: CIImage,
+        extent: CGRect,
+        highlightHex: String,
+        highlightStrength: Double,
+        shadowHex: String,
+        shadowStrength: Double
+    ) -> CIImage {
+        var current = image
+
+        // Build grayscale luminance mask (`0` = shadows, `1` = highlights)
+        guard let lumaMatrix = CIFilter(name: "CIColorMatrix") else { return image }
+        let lumaRow = CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)
+        lumaMatrix.setValue(image, forKey: kCIInputImageKey)
+        lumaMatrix.setValue(lumaRow, forKey: "inputRVector")
+        lumaMatrix.setValue(lumaRow, forKey: "inputGVector")
+        lumaMatrix.setValue(lumaRow, forKey: "inputBVector")
+        lumaMatrix.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+        guard let lumaMask = lumaMatrix.outputImage?.cropped(to: extent) else { return image }
+
+        let hStrength = max(0.0, min(1.0, highlightStrength))
+        if hStrength > 1e-4 {
+            let hColor = ColorHexParser.parse(highlightHex, fallback: RGBAColor(red: 1.0, green: 0.82, blue: 0.6))
+            let tinted = blendTint(hColor, strength: hStrength * 0.55, over: current, extent: extent)
+            if let blendMask = CIFilter(name: "CIBlendWithMask") {
+                blendMask.setValue(tinted, forKey: kCIInputImageKey)
+                blendMask.setValue(current, forKey: kCIInputBackgroundImageKey)
+                blendMask.setValue(lumaMask, forKey: kCIInputMaskImageKey)
+                if let out = blendMask.outputImage {
+                    current = out.cropped(to: extent)
+                }
+            }
+        }
+
+        let sStrength = max(0.0, min(1.0, shadowStrength))
+        if sStrength > 1e-4, let invert = CIFilter(name: "CIColorInvert") {
+            invert.setValue(lumaMask, forKey: kCIInputImageKey)
+            if let shadowMask = invert.outputImage?.cropped(to: extent) {
+                let sColor = ColorHexParser.parse(shadowHex, fallback: RGBAColor(red: 0.29, green: 0.49, blue: 0.54))
+                let tinted = blendTint(sColor, strength: sStrength * 0.55, over: current, extent: extent)
+                if let blendMask = CIFilter(name: "CIBlendWithMask") {
+                    blendMask.setValue(tinted, forKey: kCIInputImageKey)
+                    blendMask.setValue(current, forKey: kCIInputBackgroundImageKey)
+                    blendMask.setValue(shadowMask, forKey: kCIInputMaskImageKey)
+                    if let out = blendMask.outputImage {
+                        current = out.cropped(to: extent)
+                    }
+                }
+            }
+        }
+
+        return current.cropped(to: extent)
+    }
+
+    private func blendTint(_ color: RGBAColor, strength: Double, over image: CIImage, extent: CGRect) -> CIImage {
+        let swatch = CIImage(color: CIColor(red: color.red, green: color.green, blue: color.blue, alpha: CGFloat(strength)))
+            .cropped(to: extent)
+        guard let softLight = CIFilter(name: "CISoftLightBlendMode") else { return image }
+        softLight.setValue(swatch, forKey: kCIInputImageKey)
+        softLight.setValue(image, forKey: kCIInputBackgroundImageKey)
+        return (softLight.outputImage ?? image).cropped(to: extent)
     }
 
     private func normalizeOrigin(_ image: CIImage) -> CIImage {
