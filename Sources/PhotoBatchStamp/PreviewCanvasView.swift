@@ -5,21 +5,22 @@ import UniformTypeIdentifiers
 
 struct PreviewCanvasView: View {
     @Bindable var viewModel: PhotoBatchViewModel
+    @Environment(\.colorScheme) private var systemColorScheme
     @State private var isDropTargeted = false
     @State private var keyDownMonitor: Any?
     @State private var keyUpMonitor: Any?
 
+    private var isDarkroom: Bool {
+        viewModel.workspaceMode == .darkroom
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             previewHeaderBar
-            Divider()
+            Divider().opacity(isDarkroom ? 0.25 : 0.6)
 
             ZStack {
-                if viewModel.workspaceMode == .darkroom {
-                    Color(red: 0.055, green: 0.06, blue: 0.075)
-                } else {
-                    Color(nsColor: .underPageBackgroundColor)
-                }
+                canvasBackdrop
 
                 if viewModel.isCropping {
                     if let uncropped = viewModel.uncroppedPreviewImage {
@@ -39,20 +40,26 @@ struct PreviewCanvasView: View {
                         ProgressView("Preparing crop view…")
                     }
                 } else if viewModel.isPeekingOriginal, let original = viewModel.originalPreviewImage {
-                    ZStack(alignment: .topLeading) {
+                    ZStack(alignment: .top) {
                         Image(nsImage: original)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
-                            .shadow(color: .black.opacity(0.32), radius: 14, x: 0, y: 6)
-                            .padding(28)
+                            .shadow(color: .black.opacity(0.42), radius: 18, x: 0, y: 8)
+                            .padding(.horizontal, 28)
+                            .padding(.top, 24)
+                            .padding(.bottom, 76)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        Text("Original (Release Space to return)")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .padding(16)
+                        HStack(spacing: 6) {
+                            Circle().fill(StudioTheme.cyanPulse).frame(width: 7, height: 7)
+                            Text("Original Photo  •  Release Space to return")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                        .padding(.top, 14)
                     }
                 } else if viewModel.isComparingSplit,
                           let original = viewModel.originalPreviewImage,
@@ -62,38 +69,50 @@ struct PreviewCanvasView: View {
                         editedImage: edited,
                         splitPosition: $viewModel.splitPosition
                     )
-                    .padding(24)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 20)
+                    .padding(.bottom, 76)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let previewImage = viewModel.activePreviewImage {
                     if viewModel.isPickingWhiteBalance {
                         WhiteBalancePickerCanvas(image: previewImage) { normalizedPoint in
                             viewModel.applyWhiteBalanceEyedropper(atNormalizedTopLeft: normalizedPoint)
                         }
-                        .padding(28)
+                        .padding(.horizontal, 28)
+                        .padding(.top, 52)
+                        .padding(.bottom, 76)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay(alignment: .top) {
                             HStack(spacing: 8) {
                                 Image(systemName: "eyedropper")
-                                    .foregroundStyle(.orange)
-                                Text("Click any neutral gray or white surface to set White Balance")
-                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(StudioTheme.amberGlow)
+                                Text("Click any neutral gray or white spot to balance color")
+                                    .font(.system(size: 12, weight: .medium))
                                 Button("Cancel") {
                                     viewModel.isPickingWhiteBalance = false
                                 }
                                 .buttonStyle(.link)
                                 .controlSize(.small)
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
                             .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(StudioTheme.amberGlow.opacity(0.4), lineWidth: 1))
                             .padding(.top, 12)
                         }
                     } else {
                         Image(nsImage: previewImage)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
-                            .shadow(color: .black.opacity(viewModel.workspaceMode == .darkroom ? 0.55 : 0.32), radius: 16, x: 0, y: 6)
-                            .padding(28)
+                            .shadow(
+                                color: .black.opacity(isDarkroom ? 0.62 : 0.34),
+                                radius: isDarkroom ? 22 : 16,
+                                x: 0,
+                                y: 8
+                            )
+                            .padding(.horizontal, 28)
+                            .padding(.top, 22)
+                            .padding(.bottom, 76)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 } else if viewModel.selectedItem != nil {
@@ -102,6 +121,16 @@ struct PreviewCanvasView: View {
                     emptyDropZone
                 }
 
+                // Floating futuristic bottom action dock whenever a photo is loaded (outside Crop Mode)
+                if viewModel.selectedItem != nil && !viewModel.isCropping {
+                    VStack {
+                        Spacer()
+                        floatingCanvasDock
+                            .padding(.bottom, 14)
+                    }
+                }
+
+                // Subtle top-right processing pill
                 if (viewModel.isRenderingPreview && viewModel.previewImage != nil) || viewModel.isRunningAutoCrop {
                     VStack {
                         HStack {
@@ -110,35 +139,32 @@ struct PreviewCanvasView: View {
                                 ProgressView()
                                     .controlSize(.small)
                                 if viewModel.isRunningAutoCrop {
-                                    if let batchProg = viewModel.batchAutoCropProgress {
-                                        Text("AI Auto-Crop \(batchProg)…")
-                                            .font(.caption)
-                                    } else {
-                                        Text("AI Auto-Crop…")
-                                            .font(.caption)
-                                    }
+                                    Text(viewModel.batchAutoCropProgress.map { "AI Auto-Crop \($0)…" } ?? "AI Auto-Crop…")
+                                        .font(.caption.weight(.medium))
                                 }
                             }
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 11)
                             .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.75))
                         }
                         Spacer()
                     }
                     .padding(14)
                 }
 
+                // Drag-and-drop highlight ring
                 if isDropTargeted {
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(Color.accentColor.opacity(0.08))
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(StudioTheme.amberGlow.opacity(0.08))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [8]))
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(StudioTheme.amberGlow, style: StrokeStyle(lineWidth: 2.5, dash: [8]))
                         )
                         .overlay {
                             Label("Drop photos or folders to add to batch", systemImage: "square.and.arrow.down")
                                 .font(.title3.weight(.semibold))
-                                .padding(.horizontal, 18)
+                                .padding(.horizontal, 20)
                                 .padding(.vertical, 12)
                                 .background(.regularMaterial, in: Capsule())
                         }
@@ -150,154 +176,287 @@ struct PreviewCanvasView: View {
             }
 
             if viewModel.isExporting || viewModel.lastExportSummary != nil || viewModel.statusBanner != nil {
-                Divider()
+                Divider().opacity(isDarkroom ? 0.25 : 0.4)
                 exportFooterBar
             }
         }
+        .environment(\.colorScheme, isDarkroom ? .dark : systemColorScheme)
         .onAppear { installSpacebarPeekMonitors() }
         .onDisappear { removeSpacebarPeekMonitors() }
     }
 
+    // MARK: - Ambient Canvas Backdrop
+
+    private var canvasBackdrop: some View {
+        ZStack {
+            if isDarkroom {
+                StudioTheme.studioCanvasDark
+                RadialGradient(
+                    colors: [StudioTheme.amberGlow.opacity(0.06), .clear],
+                    center: .top,
+                    startRadius: 20,
+                    endRadius: 520
+                )
+            } else {
+                Color(nsColor: .underPageBackgroundColor)
+                RadialGradient(
+                    colors: [Color.accentColor.opacity(0.04), .clear],
+                    center: .topLeading,
+                    startRadius: 20,
+                    endRadius: 480
+                )
+            }
+        }
+    }
+
+    // MARK: - Clean Top Studio Header Bar
+
     private var previewHeaderBar: some View {
-        HStack(spacing: 10) {
-            if viewModel.workspaceMode == .darkroom {
+        HStack(spacing: 12) {
+            if isDarkroom {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
+                    withAnimation(StudioTheme.fluidSpring) {
                         viewModel.showFilmstripInDarkroom.toggle()
                     }
                 } label: {
                     Image(systemName: "sidebar.leading")
+                        .font(.system(size: 13, weight: .medium))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .tint(viewModel.showFilmstripInDarkroom ? .orange : nil)
-                .help("Toggle photo filmstrip")
+                .tint(viewModel.showFilmstripInDarkroom ? StudioTheme.amberGlow : nil)
+                .help("Show or hide photo queue")
             }
 
             if let item = viewModel.selectedItem {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.filename)
-                        .font(.headline)
-                        .lineLimit(1)
-                    HStack(spacing: 8) {
-                        Text(viewModel.selectedExifSummary)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                        if let dateText = viewModel.selectedExifDateSummary {
-                            Text("•  \(dateText)")
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                        }
-                        if let size = item.pixelSize {
-                            Text("•  \(Int(size.width))×\(Int(size.height))")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
+                    HStack(spacing: 7) {
+                        Text(item.filename)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        if viewModel.preset.filmFilter != .none {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(viewModel.preset.filmFilter.swatchColors.0)
+                                    .frame(width: 6, height: 6)
+                                Text(viewModel.preset.filmFilter.displayName)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(StudioTheme.amberGlow.opacity(0.16), in: Capsule())
                         }
                     }
+
+                    Text(headerMetadataLine(for: item))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
+                .layoutPriority(1)
             } else {
-                Text("PhotoBatchStamp")
-                    .font(.headline)
+                HStack(spacing: 8) {
+                    AppLogoView(size: 26)
+                    Text("PhotoBatchStamp")
+                        .font(.system(size: 14, weight: .semibold))
+                }
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 10)
 
-            // Workspace Mode Switcher: Stamp vs Darkroom
-            Picker("Mode", selection: $viewModel.workspaceMode) {
-                Label("Stamp", systemImage: "photo.artframe").tag(WorkspaceMode.stamp)
-                Label("Darkroom", systemImage: "slider.horizontal.below.sun.max").tag(WorkspaceMode.darkroom)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: 170)
-            .help("Switch between Stamp Mode and Darkroom Editor (⌘D)")
+            // Fluid sliding Stamp ↔ Darkroom mode switcher
+            FluidSegmentedSwitch(
+                options: [
+                    (WorkspaceMode.stamp, "Stamp", "photo.artframe"),
+                    (WorkspaceMode.darkroom, "Darkroom", "slider.horizontal.below.sun.max")
+                ],
+                selection: $viewModel.workspaceMode,
+                accent: StudioTheme.amberGlow
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .help("Switch between Stamp layout and focused Darkroom editor (⌘D)")
 
-            if viewModel.workspaceMode == .darkroom {
-                Toggle("Frame", isOn: $viewModel.showStampInDarkroom)
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                    .help("Show or hide Polaroid border & stamp while editing in Darkroom")
-            } else {
-                Picker("Placement", selection: $viewModel.preset.placement) {
-                    Text("Polaroid").tag(StampPlacement.borderFrame)
-                    Text("Burned-In").tag(StampPlacement.burnedIn)
+            // Secondary mode-specific quick switch
+            if isDarkroom {
+                Toggle(isOn: $viewModel.showStampInDarkroom) {
+                    Label("Frame", systemImage: "photo.artframe")
+                        .font(.system(size: 11.5, weight: .medium))
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                .toggleStyle(.button)
                 .controlSize(.small)
-                .frame(width: 144)
+                .tint(StudioTheme.amberGlow)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Preview Polaroid frame & stamp inside Darkroom")
+            } else {
+                FluidSegmentedSwitch(
+                    options: [
+                        (StampPlacement.borderFrame, "Polaroid", nil),
+                        (StampPlacement.burnedIn, "Burned-In", nil)
+                    ],
+                    selection: $viewModel.preset.placement,
+                    accent: StudioTheme.cyanPulse
+                )
+                .fixedSize(horizontal: true, vertical: false)
             }
 
-            HStack(spacing: 4) {
-                Button {
+            // Beginner Tool Guide toggle
+            Button {
+                withAnimation(StudioTheme.quickSpring) {
+                    viewModel.showToolHints.toggle()
+                }
+            } label: {
+                Image(systemName: viewModel.showToolHints ? "questionmark.circle.fill" : "questionmark.circle")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(viewModel.showToolHints ? StudioTheme.cyanPulse : .secondary)
+            }
+            .buttonStyle(.plain)
+            .help(viewModel.showToolHints ? "Hide inline tool explanations" : "Show plain-English tool explanations")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(isDarkroom ? StudioTheme.studioPanelDark : Color(nsColor: .windowBackgroundColor))
+    }
+
+    // MARK: - Floating Bottom Glass Action Dock
+
+    private var floatingCanvasDock: some View {
+        HStack(spacing: 4) {
+            DockActionButton(
+                icon: "rectangle.split.2x1",
+                label: "Compare",
+                isActive: viewModel.isComparingSplit,
+                accent: StudioTheme.cyanPulse,
+                helpText: "Before / After split slider (\\ or hold Spacebar)"
+            ) {
+                withAnimation(StudioTheme.quickSpring) {
                     viewModel.isComparingSplit.toggle()
                     if viewModel.isComparingSplit {
                         viewModel.isCropping = false
                         viewModel.isPickingWhiteBalance = false
                     }
-                } label: {
-                    Image(systemName: "rectangle.split.2x1")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .tint(viewModel.isComparingSplit ? .accentColor : nil)
-                .disabled(viewModel.selectedItem == nil)
-                .help("Before / After split comparison (\\ or hold Spacebar)")
+            }
 
-                Button {
-                    viewModel.toggleCropMode()
-                } label: {
-                    Label(viewModel.isCropping ? "Apply" : "Crop", systemImage: "crop")
-                        .labelStyle(.iconOnly)
+            Divider().frame(height: 16).padding(.horizontal, 2)
+
+            DockActionButton(
+                icon: "crop",
+                label: "Crop",
+                isActive: viewModel.selectedPhotoHasCrop,
+                accent: StudioTheme.amberGlow,
+                helpText: "Interactive manual crop (⌘K)"
+            ) {
+                viewModel.toggleCropMode()
+            }
+
+            DockActionButton(
+                icon: "sparkles",
+                label: "AI Crop",
+                isDisabled: viewModel.isRunningAutoCrop,
+                helpText: "Automatically frame subject with Apple Vision AI (⇧⌘A)"
+            ) {
+                viewModel.runAIAutoCrop()
+            }
+
+            if isDarkroom {
+                DockActionButton(
+                    icon: "eyedropper",
+                    label: "WB",
+                    isActive: viewModel.isPickingWhiteBalance,
+                    accent: StudioTheme.amberGlow,
+                    helpText: "Click a neutral spot on the photo to fix color cast (⌥⌘W)"
+                ) {
+                    viewModel.isPickingWhiteBalance.toggle()
+                    if viewModel.isPickingWhiteBalance {
+                        viewModel.isComparingSplit = false
+                    }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .tint(viewModel.isCropping || viewModel.selectedPhotoHasCrop ? .accentColor : nil)
-                .disabled(viewModel.selectedItem == nil)
-                .help(viewModel.isCropping ? "Apply crop (⌘K)" : "Crop photo (⌘K)")
 
-                Button {
-                    viewModel.runAIAutoCrop()
-                } label: {
-                    Image(systemName: "sparkles")
+                DockActionButton(
+                    icon: "wand.and.stars",
+                    label: "Auto",
+                    isActive: viewModel.preset.tonalAdjustments.autoEnhance,
+                    accent: StudioTheme.fujiEmerald,
+                    helpText: "One-click automatic tonal enhancement (⌥⌘E)"
+                ) {
+                    viewModel.toggleAutoEnhance()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(viewModel.selectedItem == nil || viewModel.isRunningAutoCrop)
-                .help("AI Auto-Crop to best framing (⇧⌘A)")
+            }
 
-                Button {
-                    viewModel.rotateSelectedPhoto(quarterTurnsDelta: -1)
-                } label: {
-                    Image(systemName: "rotate.left")
-                }
-                .controlSize(.small)
-                .disabled(viewModel.selectedItem == nil)
-                .help("Rotate counter-clockwise (⌘[)")
+            Divider().frame(height: 16).padding(.horizontal, 2)
 
-                Button {
-                    viewModel.rotateSelectedPhoto(quarterTurnsDelta: 1)
-                } label: {
-                    Image(systemName: "rotate.right")
-                }
-                .controlSize(.small)
-                .disabled(viewModel.selectedItem == nil)
-                .help("Rotate clockwise (⌘])")
+            DockActionButton(
+                icon: "rotate.left",
+                label: "90°",
+                helpText: "Rotate photo counter-clockwise (⌘[)"
+            ) {
+                viewModel.rotateSelectedPhoto(quarterTurnsDelta: -1)
+            }
 
-                Button {
+            DockActionButton(
+                icon: "rotate.right",
+                label: "90°",
+                helpText: "Rotate photo clockwise (⌘])"
+            ) {
+                viewModel.rotateSelectedPhoto(quarterTurnsDelta: 1)
+            }
+
+            if viewModel.hasAnyEditsToReset {
+                Divider().frame(height: 16).padding(.horizontal, 2)
+                DockActionButton(
+                    icon: "arrow.counterclockwise",
+                    label: "Reset",
+                    helpText: "Restore photo to untouched original (⌥⌘R)"
+                ) {
                     viewModel.resetSelectedPhotoToOriginal()
-                } label: {
-                    Image(systemName: "arrow.counterclockwise")
                 }
-                .controlSize(.small)
-                .disabled(viewModel.selectedItem == nil || !viewModel.hasAnyEditsToReset)
-                .help("Reset photo to original (⌥⌘R)")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background {
+            if isDarkroom {
+                Capsule()
+                    .fill(StudioTheme.studioCardDark.opacity(0.92))
+            } else {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+            }
+        }
+        .overlay(
+            Capsule()
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            isDarkroom ? StudioTheme.amberGlow.opacity(0.32) : Color.white.opacity(0.26),
+                            Color.white.opacity(0.06)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: .black.opacity(isDarkroom ? 0.52 : 0.28), radius: 16, x: 0, y: 6)
     }
+
+    private func headerMetadataLine(for item: PhotoItem) -> String {
+        var parts: [String] = [viewModel.selectedExifSummary]
+        if let dateText = viewModel.selectedExifDateSummary {
+            parts.append(dateText)
+        }
+        if let size = item.pixelSize {
+            parts.append("\(Int(size.width))×\(Int(size.height))")
+        }
+        return parts.joined(separator: "  •  ")
+    }
+
+    // MARK: - Crop Action Toolbar
 
     private var cropActionToolbar: some View {
         HStack(spacing: 12) {
@@ -339,41 +498,79 @@ struct PreviewCanvasView: View {
                 viewModel.applyDraftCrop()
             }
             .buttonStyle(.borderedProminent)
+            .tint(StudioTheme.amberGlow)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(.bar)
     }
 
+    // MARK: - Guided Futuristic Empty State
+
     private var emptyDropZone: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "camera.aperture")
-                .font(.system(size: 46))
-                .foregroundStyle(.secondary)
-            Text("Drop Photos or Folders Here")
-                .font(.title2.weight(.semibold))
-            Text("Apply Polaroid-style EXIF borders or full-bleed optical burned-in stamps across your entire batch.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 380)
+        VStack(spacing: 22) {
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [StudioTheme.amberGlow.opacity(0.20), .clear],
+                            center: .center,
+                            startRadius: 8,
+                            endRadius: 68
+                        )
+                    )
+                    .frame(width: 120, height: 120)
+
+                AppLogoView(size: 76)
+            }
+
+            VStack(spacing: 6) {
+                Text("Drop Photos or a Folder to Begin")
+                    .font(.system(size: 22, weight: .bold))
+                Text("Import one photo or an entire shoot—preview film looks, Darkroom tools, and EXIF borders live.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+            }
+
+            // 3-step visual beginner workflow guide
+            HStack(spacing: 14) {
+                EmptyWorkflowStep(step: "1", icon: "photo.badge.plus", title: "Import", subtitle: "Drop files or folders")
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                EmptyWorkflowStep(step: "2", icon: "slider.horizontal.below.sun.max", title: "Refine", subtitle: "Film looks & Darkroom")
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                EmptyWorkflowStep(step: "3", icon: "square.and.arrow.up", title: "Stamp & Export", subtitle: "Single or batch")
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+            )
 
             Button {
                 viewModel.presentImportPanel()
             } label: {
-                Label("Import Photos…", systemImage: "folder.badge.plus")
+                Label("Import Photos or Folder…", systemImage: "folder.badge.plus")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .padding(.horizontal, 10)
             }
             .buttonStyle(.borderedProminent)
+            .tint(StudioTheme.amberGlow)
             .controlSize(.large)
-            .padding(.top, 4)
         }
         .padding(32)
     }
+
+    // MARK: - Footer Status & Export Progress
 
     private var exportFooterBar: some View {
         HStack(spacing: 12) {
             if viewModel.isExporting, let progress = viewModel.exportProgress {
                 ProgressView(value: progress.fractionCompleted)
+                    .tint(StudioTheme.amberGlow)
                     .frame(maxWidth: 240)
                 Text("\(progress.completedCount) / \(progress.totalCount)")
                     .font(.caption.monospacedDigit())
@@ -392,11 +589,21 @@ struct PreviewCanvasView: View {
                 .controlSize(.small)
             } else {
                 if let banner = viewModel.statusBanner {
-                    Text(banner)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(StudioTheme.fujiEmerald)
+                            .frame(width: 6, height: 6)
+                        Text(banner)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
+                if viewModel.selectedItem != nil && !viewModel.isCropping {
+                    Text("Tip: Hold Space to peek Original")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
                 if viewModel.lastExportSummary != nil {
                     Button {
                         viewModel.revealLastExportInFinder()
@@ -409,7 +616,13 @@ struct PreviewCanvasView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(.bar)
+        .background {
+            if isDarkroom {
+                StudioTheme.studioPanelDark
+            } else {
+                Rectangle().fill(.bar)
+            }
+        }
     }
 
     // MARK: - Hold Spacebar for Before/After Original Peek
@@ -417,12 +630,10 @@ struct PreviewCanvasView: View {
     private func installSpacebarPeekMonitors() {
         removeSpacebarPeekMonitors()
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // Escape cancels White Balance Eyedropper mode
             if event.keyCode == 53, viewModel.isPickingWhiteBalance {
                 viewModel.isPickingWhiteBalance = false
                 return nil
             }
-            // Ignore when user is typing in a TextField / NSTextView
             if event.keyCode == 49,
                !(NSApp.keyWindow?.firstResponder is NSTextView),
                viewModel.selectedItem != nil,
@@ -451,6 +662,30 @@ struct PreviewCanvasView: View {
         if let keyUpMonitor {
             NSEvent.removeMonitor(keyUpMonitor)
             self.keyUpMonitor = nil
+        }
+    }
+}
+
+private struct EmptyWorkflowStep: View {
+    let step: String
+    let icon: String
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(StudioTheme.amberGlow)
+                .frame(width: 28, height: 28)
+                .background(StudioTheme.amberGlow.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(step). \(title)")
+                    .font(.caption.weight(.semibold))
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }

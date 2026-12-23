@@ -25,6 +25,8 @@ final class PhotoBatchViewModel {
     var showStampInDarkroom: Bool = false
     var showFilmstripInDarkroom: Bool = false
     var isPickingWhiteBalance: Bool = false
+    /// Toggles concise plain-English helper hints under tools so new users understand each control effortlessly.
+    var showToolHints: Bool = true
 
     var items: [PhotoItem] = []
     var filmstripFilter: FilmstripFilter = .all
@@ -244,6 +246,86 @@ final class PhotoBatchViewModel {
             return darkroomPhotoImage ?? previewImage
         }
         return previewImage
+    }
+
+    var activeDarkroomEditCount: Int {
+        var count = 0
+        let t = preset.tonalAdjustments
+        if preset.filmFilter != .none { count += 1 }
+        if preset.filmGrainAmount != nil { count += 1 }
+        if t.autoEnhance { count += 1 }
+        if abs(t.exposureEV) > 1e-4 { count += 1 }
+        if abs(t.brightness) > 1e-4 { count += 1 }
+        if abs(t.contrast - 1.0) > 1e-4 { count += 1 }
+        if abs(t.saturation - 1.0) > 1e-4 { count += 1 }
+        if abs(t.vibrance) > 1e-4 { count += 1 }
+        if abs(t.temperatureDelta) > 1e-4 || abs(t.tintDelta) > 1e-4 { count += 1 }
+        if abs(t.highlights - 1.0) > 1e-4 || abs(t.shadows) > 1e-4 { count += 1 }
+        if abs(t.whites) > 1e-4 || abs(t.blacks) > 1e-4 { count += 1 }
+        if abs(t.clarity) > 1e-4 { count += 1 }
+        if t.sharpness > 1e-4 { count += 1 }
+        if t.halation > 1e-4 { count += 1 }
+        if t.vignette > 1e-4 { count += 1 }
+        if t.splitToneHighlightStrength > 1e-4 || t.splitToneShadowStrength > 1e-4 { count += 1 }
+        if !preset.rotation.isIdentity { count += 1 }
+        if selectedPhotoHasCrop { count += 1 }
+        return count
+    }
+
+    /// Applies a beginner-friendly 1-click starting look (fully undoable via ⌘Z).
+    func applyQuickRefineLook(_ look: QuickRefineLook) {
+        pushUndoCheckpoint()
+        isApplyingHistory = true
+        var tonal = TonalAdjustments.neutral
+
+        switch look {
+        case .balancedAuto:
+            tonal.autoEnhance = true
+            tonal.clarity = 0.18
+            tonal.sharpness = 0.15
+            preset.filmFilter = .none
+            preset.filmFilterIntensity = 1.0
+            preset.filmGrainAmount = nil
+
+        case .warmAnalog:
+            tonal.vibrance = 0.12
+            tonal.vignette = 0.22
+            preset.filmFilter = .kodakGold200
+            preset.filmFilterIntensity = 0.88
+            preset.filmGrainAmount = nil
+
+        case .crispStreet:
+            tonal.clarity = 0.36
+            tonal.sharpness = 0.28
+            tonal.blacks = -0.04
+            tonal.vignette = 0.18
+            preset.filmFilter = .fujiClassicChrome
+            preset.filmFilterIntensity = 0.92
+            preset.filmGrainAmount = nil
+
+        case .moodyBW:
+            tonal.clarity = 0.42
+            tonal.sharpness = 0.30
+            tonal.blacks = -0.06
+            tonal.vignette = 0.28
+            preset.filmFilter = .fujiAcros
+            preset.filmFilterIntensity = 1.0
+            preset.filmGrainAmount = nil
+
+        case .nightGlow:
+            tonal.shadows = 0.18
+            tonal.clarity = 0.20
+            tonal.halation = 0.42
+            tonal.vignette = 0.25
+            preset.filmFilter = .cinestill800T
+            preset.filmFilterIntensity = 0.90
+            preset.filmGrainAmount = nil
+        }
+
+        preset.tonalAdjustments = tonal
+        isApplyingHistory = false
+        schedulePreviewRender(immediate: true)
+        statusBanner = "Applied \(look.title) — \(look.explanation)."
     }
 
     var selectedPhotoHasCrop: Bool {
@@ -887,13 +969,14 @@ final class PhotoBatchViewModel {
                 )
             }
 
+            let importedItems = loaded
             await MainActor.run {
                 let wasEmpty = self.items.isEmpty
-                self.items.append(contentsOf: loaded)
+                self.items.append(contentsOf: importedItems)
                 if wasEmpty || self.selectedItemID == nil {
                     self.selectedItemID = self.items.first?.id
                 }
-                self.statusBanner = "Imported \(loaded.count) photo\(loaded.count == 1 ? "" : "s")."
+                self.statusBanner = "Imported \(importedItems.count) photo\(importedItems.count == 1 ? "" : "s")."
             }
         }
     }

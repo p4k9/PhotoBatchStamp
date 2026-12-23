@@ -8,43 +8,46 @@ struct FilmstripSidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Label("Photos (\(viewModel.items.count))", systemImage: "photo.stack")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    viewModel.presentImportPanel()
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .buttonStyle(.borderless)
-                .help("Import photos or folders (⌘O)")
-
-                if !viewModel.items.isEmpty {
+            VStack(spacing: 0) {
+                HStack {
+                    Label("Photos (\(viewModel.items.count))", systemImage: "photo.stack")
+                        .font(.headline)
+                    Spacer()
                     Button {
-                        viewModel.clearAllItems()
+                        viewModel.presentImportPanel()
                     } label: {
-                        Image(systemName: "trash")
+                        Image(systemName: "plus")
                     }
                     .buttonStyle(.borderless)
-                    .help("Clear all photos")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+                    .help("Import photos or folders (⌘O)")
 
-            if !viewModel.items.isEmpty {
-                Picker("Filter", selection: $viewModel.filmstripFilter) {
-                    Text("All (\(viewModel.items.count))").tag(FilmstripFilter.all)
-                    Text("Picked (\(viewModel.pickedCount))").tag(FilmstripFilter.picked)
-                    Text("★ (\(viewModel.ratedCount))").tag(FilmstripFilter.rated)
+                    if !viewModel.items.isEmpty {
+                        Button {
+                            viewModel.clearAllItems()
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Clear all photos")
+                    }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 8)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+
+                if !viewModel.items.isEmpty {
+                    Picker("Filter", selection: $viewModel.filmstripFilter) {
+                        Text("All (\(viewModel.items.count))").tag(FilmstripFilter.all)
+                        Text("Picked (\(viewModel.pickedCount))").tag(FilmstripFilter.picked)
+                        Text("★ (\(viewModel.ratedCount))").tag(FilmstripFilter.rated)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+                }
             }
+            .background(Color(nsColor: .windowBackgroundColor))
 
             Divider()
 
@@ -86,6 +89,7 @@ struct FilmstripSidebarView: View {
                     ForEach(viewModel.filteredItems) { item in
                         FilmstripRowView(
                             item: item,
+                            isSelected: viewModel.selectedItemID == item.id,
                             exifBadge: viewModel.exifBadge(for: item),
                             hasCopiedEdits: viewModel.copiedEdits != nil,
                             onTogglePick: { viewModel.togglePick(for: item.id) },
@@ -122,6 +126,7 @@ struct FilmstripSidebarView: View {
 
 private struct FilmstripRowView: View {
     let item: PhotoItem
+    let isSelected: Bool
     let exifBadge: String
     let hasCopiedEdits: Bool
     let onTogglePick: () -> Void
@@ -147,12 +152,16 @@ private struct FilmstripRowView: View {
                         }
                     }
                 }
-                .frame(width: 48, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .frame(width: 50, height: 50)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 5)
-                        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(
+                            isSelected ? StudioTheme.amberGlow : Color.primary.opacity(0.10),
+                            lineWidth: isSelected ? 2 : 1
+                        )
                 )
+                .shadow(color: isSelected ? StudioTheme.amberGlow.opacity(0.28) : .clear, radius: 5)
 
                 if item.isPicked {
                     Image(systemName: "flag.fill")
@@ -267,15 +276,8 @@ func handleFileDrop(providers: [NSItemProvider], viewModel: PhotoBatchViewModel)
 @MainActor
 private func loadDroppedFileURL(from provider: NSItemProvider) async -> URL? {
     await withCheckedContinuation { continuation in
-        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-            if let data = item as? Data,
-               let url = URL(dataRepresentation: data, relativeTo: nil) {
-                continuation.resume(returning: url)
-            } else if let url = item as? URL {
-                continuation.resume(returning: url)
-            } else {
-                continuation.resume(returning: nil)
-            }
+        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            continuation.resume(returning: url)
         }
     }
 }

@@ -8,36 +8,111 @@ struct InspectorView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                presetsSection
-                Divider()
-                filmStyleSection
-                Divider()
-                placementSection
-                Divider()
-                typographySection
-                Divider()
-                captionsSection
-                Divider()
-                rotationAndToneSection
-                Divider()
-                exportSection
+            VStack(alignment: .leading, spacing: 12) {
+                darkroomLaunchCard
+                presetsCard
+                placementCard
+                typographyCard
+                captionsCard
+                exportCard
             }
-            .padding(14)
+            .padding(12)
         }
-        .frame(minWidth: 290, idealWidth: 320, maxWidth: 370)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(minWidth: 300, idealWidth: 330, maxWidth: 380)
     }
 
-    // MARK: - Presets & Copy/Paste Edits
+    // MARK: - Futuristic Darkroom Launch Card
 
-    private var presetsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var darkroomLaunchCard: some View {
+        Button {
+            withAnimation(StudioTheme.fluidSpring) {
+                viewModel.workspaceMode = .darkroom
+            }
+        } label: {
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [StudioTheme.amberGlow, Color(red: 0.88, green: 0.44, blue: 0.16)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    Image(systemName: "slider.horizontal.below.sun.max")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(red: 0.08, green: 0.06, blue: 0.02))
+                }
+                .frame(width: 36, height: 36)
+                .shadow(color: StudioTheme.amberGlow.opacity(0.35), radius: 6, x: 0, y: 2)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Darkroom Editor")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Color.white)
+                        if viewModel.activeDarkroomEditCount > 0 {
+                            Text("\(viewModel.activeDarkroomEditCount)")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1)
+                                .background(StudioTheme.amberGlow, in: Capsule())
+                        }
+                    }
+                    Text("19 Film Stocks, Clarity, Sharpness, WB & Split Tone")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.white.opacity(0.72))
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(StudioTheme.amberGlow.opacity(0.88))
+            }
+            .padding(11)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [StudioTheme.studioCardDark, StudioTheme.studioPanelDark],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [StudioTheme.amberGlow.opacity(0.55), StudioTheme.amberGlow.opacity(0.18)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: Color.black.opacity(0.22), radius: 8, x: 0, y: 3)
+        }
+        .buttonStyle(.plain)
+        .help("Open focused Darkroom Mode (⌘D)")
+    }
+
+    // MARK: - Presets & Copy/Paste Card
+
+    private var presetsCard: some View {
+        GlassCard {
             HStack {
-                Text("Presets & Edits")
-                    .font(.headline)
+                Label("Presets & Style", systemImage: "wand.and.rays")
+                    .font(.system(size: 12.5, weight: .semibold))
                 Spacer()
                 Button {
-                    isShowingSavePresetField.toggle()
+                    withAnimation(StudioTheme.quickSpring) {
+                        isShowingSavePresetField.toggle()
+                    }
                 } label: {
                     Image(systemName: "plus.circle")
                 }
@@ -55,16 +130,51 @@ struct InspectorView: View {
 
             HStack(spacing: 8) {
                 Button("Polaroid Classic") {
-                    viewModel.applyPreset(.polaroidClassic)
+                    withAnimation(StudioTheme.quickSpring) {
+                        viewModel.applyPreset(.polaroidClassic)
+                    }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .frame(maxWidth: .infinity)
 
                 Button("Burned-In Optical") {
-                    viewModel.applyPreset(.burnedInOptical)
+                    withAnimation(StudioTheme.quickSpring) {
+                        viewModel.applyPreset(.burnedInOptical)
+                    }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .frame(maxWidth: .infinity)
+            }
+
+            // Quick film simulation selector right inside Stamp Mode
+            HStack {
+                Text("Film Look")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Picker("Film Stock", selection: $viewModel.preset.filmFilter) {
+                    Text(FilmStyleFilter.none.displayName).tag(FilmStyleFilter.none)
+                    Section("Fujifilm-Inspired") {
+                        ForEach(FilmStyleFilter.stocks(in: .fujifilm), id: \.self) { stock in
+                            Text(stock.displayName).tag(stock)
+                        }
+                    }
+                    Section("Kodak-Inspired") {
+                        ForEach(FilmStyleFilter.stocks(in: .kodak), id: \.self) { stock in
+                            Text(stock.displayName).tag(stock)
+                        }
+                    }
+                    Section("Cult & Experimental") {
+                        ForEach(FilmStyleFilter.stocks(in: .specialty), id: \.self) { stock in
+                            Text(stock.displayName).tag(stock)
+                        }
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(maxWidth: 185)
             }
 
             if isShowingSavePresetField {
@@ -79,6 +189,7 @@ struct InspectorView: View {
                     }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
+                    .tint(StudioTheme.amberGlow)
                     .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -132,145 +243,64 @@ struct InspectorView: View {
                 }
             }
 
-            // Copy / Paste Edits bar
             HStack(spacing: 6) {
-                Button("Copy Edits") {
-                    viewModel.copyEditsFromSelected()
-                }
-                .controlSize(.small)
-                .disabled(viewModel.selectedItem == nil)
-
-                Button("Paste") {
-                    viewModel.pasteEditsToSelected()
-                }
-                .controlSize(.small)
-                .disabled(viewModel.copiedEdits == nil || viewModel.selectedItem == nil)
-
-                Button("Paste All") {
-                    viewModel.pasteEditsToAllPhotos()
-                }
-                .controlSize(.small)
-                .disabled(viewModel.copiedEdits == nil || viewModel.items.isEmpty)
-            }
-        }
-    }
-
-    // MARK: - Film Style Filters & Independent Grain
-
-    private var filmStyleSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Film Style & Grain")
-                    .font(.headline)
-                Spacer()
-                if viewModel.preset.filmFilter != .none || viewModel.preset.filmGrainAmount != nil {
-                    Button("Clear") {
-                        viewModel.preset.filmFilter = .none
-                        viewModel.preset.filmFilterIntensity = 1.0
-                        viewModel.preset.filmGrainAmount = nil
-                    }
-                    .buttonStyle(.link)
+                Button("Copy Edits") { viewModel.copyEditsFromSelected() }
                     .controlSize(.small)
-                }
+                    .disabled(viewModel.selectedItem == nil)
+                Button("Paste") { viewModel.pasteEditsToSelected() }
+                    .controlSize(.small)
+                    .disabled(viewModel.copiedEdits == nil || viewModel.selectedItem == nil)
+                Button("Paste All") { viewModel.pasteEditsToAllPhotos() }
+                    .controlSize(.small)
+                    .disabled(viewModel.copiedEdits == nil || viewModel.items.isEmpty)
             }
-
-            Picker("Film Stock", selection: $viewModel.preset.filmFilter) {
-                Text(FilmStyleFilter.none.displayName).tag(FilmStyleFilter.none)
-
-                Section("Fujifilm-Inspired") {
-                    ForEach(FilmStyleFilter.stocks(in: .fujifilm), id: \.self) { stock in
-                        Text(stock.displayName).tag(stock)
-                    }
-                }
-                Section("Kodak-Inspired") {
-                    ForEach(FilmStyleFilter.stocks(in: .kodak), id: \.self) { stock in
-                        Text(stock.displayName).tag(stock)
-                    }
-                }
-                Section("Cult & Experimental") {
-                    ForEach(FilmStyleFilter.stocks(in: .specialty), id: \.self) { stock in
-                        Text(stock.displayName).tag(stock)
-                    }
-                }
-            }
-
-            Text(viewModel.preset.filmFilter.subtitle)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            if viewModel.preset.filmFilter != .none {
-                LabeledSlider(
-                    title: "Filter Strength",
-                    value: $viewModel.preset.filmFilterIntensity,
-                    range: 0.0...1.0,
-                    format: { String(format: "%.0f%%", $0 * 100) }
-                )
-            }
-
-            HStack {
-                Text("Film Grain")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if viewModel.preset.filmGrainAmount != nil {
-                    Button("Stock Default") {
-                        viewModel.preset.filmGrainAmount = nil
-                    }
-                    .buttonStyle(.link)
-                    .controlSize(.mini)
-                }
-                Text(String(format: "%.0f%%", viewModel.effectiveGrainAmount * 100))
-                    .font(.caption.monospacedDigit())
-            }
-            Slider(
-                value: Binding(
-                    get: { viewModel.effectiveGrainAmount },
-                    set: { viewModel.preset.filmGrainAmount = $0 }
-                ),
-                in: 0.0...1.0
-            )
-            .controlSize(.small)
         }
     }
 
-    // MARK: - Placement & Frame/Optical Controls
+    // MARK: - Placement & Frame/Optical Card
 
-    private var placementSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Placement & Style")
-                .font(.headline)
-
-            Picker("Placement", selection: $viewModel.preset.placement) {
-                Text("Polaroid Border").tag(StampPlacement.borderFrame)
-                Text("Burned-In Optical").tag(StampPlacement.burnedIn)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+    private var placementCard: some View {
+        GlassCard {
+            Label(
+                viewModel.preset.placement == .borderFrame ? "Polaroid Frame" : "Optical Burn-In",
+                systemImage: viewModel.preset.placement == .borderFrame ? "photo.artframe" : "sparkles"
+            )
+            .font(.system(size: 12.5, weight: .semibold))
 
             switch viewModel.preset.placement {
             case .borderFrame:
-                LabeledSlider(
+                if viewModel.showToolHints {
+                    GuideCallout(text: "Adjust the thin side margins and thicker Polaroid bottom chin holding your text.")
+                }
+
+                FluidSlider(
                     title: "Side & Top Border",
                     value: sideAndTopBorderBinding,
                     range: 0.0...0.10,
+                    resetValue: 0.028,
+                    accent: StudioTheme.cyanPulse,
                     format: { String(format: "%.1f%%", $0 * 100) }
                 )
-                LabeledSlider(
+                FluidSlider(
                     title: "Bottom Chin",
                     value: Binding(
                         get: { Double(viewModel.preset.borderFrame.bottomBorderRatio) },
                         set: { viewModel.preset.borderFrame.bottomBorderRatio = CGFloat($0) }
                     ),
                     range: 0.05...0.28,
+                    resetValue: 0.125,
+                    accent: StudioTheme.cyanPulse,
                     format: { String(format: "%.1f%%", $0 * 100) }
                 )
-                LabeledSlider(
-                    title: "Chin Anchor Offset",
+                FluidSlider(
+                    title: "Chin Vertical Offset",
                     value: Binding(
                         get: { Double(viewModel.preset.borderFrame.anchorVerticalBias) },
                         set: { viewModel.preset.borderFrame.anchorVerticalBias = CGFloat($0) }
                     ),
                     range: -0.25...0.25,
+                    resetValue: 0.0,
+                    accent: StudioTheme.cyanPulse,
                     format: { String(format: "%+.0f%%", $0 * 100) }
                 )
                 HStack {
@@ -283,6 +313,10 @@ struct InspectorView: View {
                 }
 
             case .burnedIn:
+                if viewModel.showToolHints {
+                    GuideCallout(text: "Auto mode measures photo brightness and picks light glowing ink on dark scenes or dark ink on bright scenes.")
+                }
+
                 Picker("Optical Blend", selection: $viewModel.preset.burnedIn.blendMode) {
                     Text("Auto (Luminance)").tag(OpticalBlendMode.auto)
                     Text("Screen").tag(OpticalBlendMode.screen)
@@ -290,52 +324,60 @@ struct InspectorView: View {
                     Text("Multiply").tag(OpticalBlendMode.multiply)
                 }
 
-                LabeledSlider(
+                FluidSlider(
                     title: "Stamp Opacity",
                     value: Binding(
                         get: { Double(viewModel.preset.burnedIn.opacity) },
                         set: { viewModel.preset.burnedIn.opacity = CGFloat($0) }
                     ),
                     range: 0.15...1.0,
+                    resetValue: 0.88,
+                    accent: StudioTheme.cyanPulse,
                     format: { String(format: "%.0f%%", $0 * 100) }
                 )
-                LabeledSlider(
+                FluidSlider(
                     title: "Bottom Inset",
                     value: Binding(
                         get: { Double(viewModel.preset.burnedIn.bottomInsetRatio) },
                         set: { viewModel.preset.burnedIn.bottomInsetRatio = CGFloat($0) }
                     ),
                     range: 0.01...0.15,
+                    resetValue: 0.042,
+                    accent: StudioTheme.cyanPulse,
                     format: { String(format: "%.1f%%", $0 * 100) }
                 )
-                LabeledSlider(
-                    title: "Subtle Glow Radius",
+                FluidSlider(
+                    title: "Optical Glow Radius",
                     value: Binding(
                         get: { Double(viewModel.preset.burnedIn.glowRadiusRatio) },
                         set: { viewModel.preset.burnedIn.glowRadiusRatio = CGFloat($0) }
                     ),
                     range: 0.0...0.025,
+                    resetValue: 0.006,
+                    accent: StudioTheme.amberGlow,
                     format: { String(format: "%.2f%%", $0 * 100) }
                 )
-                LabeledSlider(
+                FluidSlider(
                     title: "Glow Intensity",
                     value: Binding(
                         get: { Double(viewModel.preset.burnedIn.glowOpacity) },
                         set: { viewModel.preset.burnedIn.glowOpacity = CGFloat($0) }
                     ),
                     range: 0.0...1.0,
+                    resetValue: 0.38,
+                    accent: StudioTheme.amberGlow,
                     format: { String(format: "%.0f%%", $0 * 100) }
                 )
             }
         }
     }
 
-    // MARK: - Typography & Extended EXIF
+    // MARK: - Typography & Extended EXIF Card
 
-    private var typographySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Typography & EXIF")
-                .font(.headline)
+    private var typographyCard: some View {
+        GlassCard {
+            Label("Typography & EXIF", systemImage: "textformat")
+                .font(.system(size: 12.5, weight: .semibold))
 
             Picker("Font", selection: $viewModel.preset.fontName) {
                 Section("Featured") {
@@ -350,31 +392,38 @@ struct InspectorView: View {
                 }
             }
 
-            LabeledSlider(
+            FluidSlider(
                 title: "Font Size",
                 value: Binding(
                     get: { Double(viewModel.preset.fontSizeRatio) },
                     set: { viewModel.preset.fontSizeRatio = CGFloat($0) }
                 ),
                 range: 0.014...0.075,
+                resetValue: 0.030,
+                accent: StudioTheme.cyanPulse,
                 format: { String(format: "%.1f%%", $0 * 100) }
             )
 
-            LabeledSlider(
-                title: "EXIF Item Spacing",
+            FluidSlider(
+                title: "EXIF Spacing",
                 value: Binding(
                     get: { Double(viewModel.preset.exifItemSpacing) },
                     set: { viewModel.preset.exifItemSpacing = CGFloat($0) }
                 ),
                 range: 0.4...4.0,
+                resetValue: 1.8,
+                accent: StudioTheme.cyanPulse,
                 format: { String(format: "%.1f×", $0) }
             )
 
-            Toggle("Lowercase ISO (iso 3200)", isOn: $viewModel.preset.lowercaseISO)
-            Toggle("Show Shutter Unit (1/400s)", isOn: $viewModel.preset.showShutterUnit)
-            Toggle("Show Camera Model", isOn: $viewModel.preset.showCameraModel)
-            Toggle("Show Focal Length (35mm)", isOn: $viewModel.preset.showFocalLength)
-            Toggle("Show Lens Name", isOn: $viewModel.preset.showLensModel)
+            VStack(alignment: .leading, spacing: 5) {
+                Toggle("Lowercase ISO (iso 3200)", isOn: $viewModel.preset.lowercaseISO)
+                Toggle("Show Shutter Unit (1/400s)", isOn: $viewModel.preset.showShutterUnit)
+                Toggle("Show Camera Model", isOn: $viewModel.preset.showCameraModel)
+                Toggle("Show Focal Length (35mm)", isOn: $viewModel.preset.showFocalLength)
+                Toggle("Show Lens Name", isOn: $viewModel.preset.showLensModel)
+            }
+            .font(.system(size: 12))
 
             HStack {
                 ColorPicker("Text Color", selection: textColorBinding, supportsOpacity: true)
@@ -404,15 +453,33 @@ struct InspectorView: View {
         }
     }
 
-    // MARK: - Captions & EXIF Date
+    // MARK: - Captions & EXIF Date Card
 
-    private var captionsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Caption & EXIF Date")
-                .font(.headline)
+    private var captionsCard: some View {
+        GlassCard {
+            Label("Caption & Date Line", systemImage: "text.alignleft")
+                .font(.system(size: 12.5, weight: .semibold))
+
+            // Visual schematic of the single bottom line
+            HStack {
+                Text(viewModel.preset.captionText?.isEmpty == false ? "Caption" : "Left")
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(viewModel.preset.captionText?.isEmpty == false ? Color.primary : Color.secondary.opacity(0.5))
+                Spacer()
+                Text(viewModel.preset.showCaptureDate ? "Date" : "·")
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(viewModel.preset.showCaptureDate ? StudioTheme.amberGlow : Color.secondary.opacity(0.5))
+                Spacer()
+                Text("EXIF Data")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Batch Caption (left side)")
+                Text("Batch Caption (left)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextField("e.g. Saigon 2026", text: globalCaptionBinding)
@@ -438,6 +505,7 @@ struct InspectorView: View {
             }
 
             Toggle("Add EXIF Date (center)", isOn: $viewModel.preset.showCaptureDate)
+                .font(.system(size: 12))
 
             if viewModel.preset.showCaptureDate {
                 Picker("Date Format", selection: $viewModel.preset.dateFormatStyle) {
@@ -446,23 +514,21 @@ struct InspectorView: View {
                     }
                 }
 
-                HStack {
-                    DatePicker(
-                        "Stamp Date",
-                        selection: Binding(
-                            get: { viewModel.selectedPhotoPickerDate },
-                            set: { viewModel.setSelectedPhotoDateOverride($0) }
-                        ),
-                        displayedComponents: [.date]
-                    )
-                    .datePickerStyle(.compact)
-                }
+                DatePicker(
+                    "Stamp Date",
+                    selection: Binding(
+                        get: { viewModel.selectedPhotoPickerDate },
+                        set: { viewModel.setSelectedPhotoDateOverride($0) }
+                    ),
+                    displayedComponents: [.date]
+                )
+                .datePickerStyle(.compact)
 
                 HStack {
                     if viewModel.selectedPhotoHasDateOverride {
                         Text("Custom date active")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(StudioTheme.amberGlow)
                         Spacer()
                         Button("Use EXIF Date") {
                             viewModel.clearSelectedPhotoDateOverride()
@@ -483,91 +549,12 @@ struct InspectorView: View {
         }
     }
 
-    // MARK: - Darkroom Quick Entry & Crop Summary
+    // MARK: - Export Card
 
-    private var rotationAndToneSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Darkroom & Crop")
-                    .font(.headline)
-                Spacer()
-                Button("Reset") {
-                    viewModel.resetSelectedPhotoToOriginal()
-                }
-                .buttonStyle(.link)
-                .controlSize(.small)
-                .disabled(viewModel.selectedItem == nil || !viewModel.hasAnyEditsToReset)
-            }
-
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    viewModel.workspaceMode = .darkroom
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "slider.horizontal.below.sun.max")
-                        .font(.title3)
-                        .foregroundStyle(.orange)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Open Darkroom Editor")
-                            .font(.subheadline.weight(.semibold))
-                        Text("Clarity, Sharpness, WB Eyedropper, Split Toning, Halation & 19 Film Stocks")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                    Spacer()
-                    Text("⌘D")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-                .padding(10)
-                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Color.orange.opacity(0.28), lineWidth: 1)
-                )
-            }
-            .buttonStyle(.plain)
-
-            HStack(spacing: 6) {
-                Button {
-                    viewModel.toggleCropMode()
-                } label: {
-                    Label(viewModel.isCropping ? "Apply" : "Crop", systemImage: "crop")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(viewModel.selectedItem == nil)
-
-                Button {
-                    viewModel.runAIAutoCrop()
-                } label: {
-                    Label("AI Crop", systemImage: "sparkles")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(viewModel.selectedItem == nil || viewModel.isRunningAutoCrop)
-
-                Button("All") {
-                    viewModel.runAIAutoCropAll()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(viewModel.items.isEmpty || viewModel.isRunningAutoCrop)
-                .help("AI Auto-Crop all photos")
-            }
-        }
-    }
-
-    // MARK: - Export (Single + Batch + Social/Print Sizing)
-
-    private var exportSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Export")
-                .font(.headline)
+    private var exportCard: some View {
+        GlassCard {
+            Label("Export", systemImage: "square.and.arrow.up")
+                .font(.system(size: 12.5, weight: .semibold))
 
             Picker("Format", selection: $viewModel.exportOptions.format) {
                 ForEach(ExportFormat.allCases, id: \.self) { format in
@@ -594,10 +581,12 @@ struct InspectorView: View {
             }
 
             if viewModel.exportOptions.format.supportsLossyQuality {
-                LabeledSlider(
+                FluidSlider(
                     title: "Quality",
                     value: $viewModel.exportOptions.quality,
                     range: 0.5...1.0,
+                    resetValue: 0.92,
+                    accent: StudioTheme.fujiEmerald,
                     format: { String(format: "%.0f%%", $0 * 100) }
                 )
             }
@@ -611,12 +600,14 @@ struct InspectorView: View {
                     .font(.caption.monospaced())
             }
 
-            Toggle("Preserve EXIF Metadata", isOn: $viewModel.exportOptions.preserveExifMetadata)
-            Toggle("Overwrite Existing Files", isOn: $viewModel.exportOptions.overwriteExisting)
-
-            if viewModel.pickedCount > 0 {
-                Toggle("Export Picked Only (\(viewModel.pickedCount))", isOn: $viewModel.exportPickedOnly)
+            VStack(alignment: .leading, spacing: 5) {
+                Toggle("Preserve EXIF Metadata", isOn: $viewModel.exportOptions.preserveExifMetadata)
+                Toggle("Overwrite Existing Files", isOn: $viewModel.exportOptions.overwriteExisting)
+                if viewModel.pickedCount > 0 {
+                    Toggle("Export Picked Only (\(viewModel.pickedCount))", isOn: $viewModel.exportPickedOnly)
+                }
             }
+            .font(.system(size: 12))
 
             VStack(spacing: 8) {
                 Button {
@@ -656,10 +647,11 @@ struct InspectorView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(StudioTheme.amberGlow)
                 .controlSize(.large)
                 .disabled(exportCount == 0 || viewModel.isExporting)
             }
-            .padding(.top, 4)
+            .padding(.top, 2)
         }
     }
 
@@ -702,28 +694,5 @@ struct InspectorView: View {
             get: { viewModel.color(from: viewModel.exportOptions.matBackgroundHex, fallback: .white) },
             set: { viewModel.exportOptions.matBackgroundHex = viewModel.hexString(from: $0, includeAlpha: false) }
         )
-    }
-}
-
-private struct LabeledSlider: View {
-    let title: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let format: (Double) -> String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(format(value))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.primary)
-            }
-            Slider(value: $value, in: range)
-                .controlSize(.small)
-        }
     }
 }

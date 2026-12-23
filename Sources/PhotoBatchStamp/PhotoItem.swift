@@ -15,6 +15,47 @@ enum WorkspaceMode: String, CaseIterable, Equatable, Hashable {
     }
 }
 
+/// One-click beginner-friendly refinement recipes that configure Darkroom sliders cleanly (fully undoable).
+enum QuickRefineLook: String, CaseIterable, Identifiable {
+    case balancedAuto
+    case warmAnalog
+    case crispStreet
+    case moodyBW
+    case nightGlow
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .balancedAuto: return "Auto Balance"
+        case .warmAnalog: return "Warm Film"
+        case .crispStreet: return "Crisp Street"
+        case .moodyBW: return "Moody B&W"
+        case .nightGlow: return "Night Glow"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .balancedAuto: return "wand.and.stars"
+        case .warmAnalog: return "sun.horizon.fill"
+        case .crispStreet: return "building.2.crop.circle"
+        case .moodyBW: return "circle.lefthalf.filled"
+        case .nightGlow: return "moon.stars.fill"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .balancedAuto: return "Auto-balances exposure, contrast & gentle clarity"
+        case .warmAnalog: return "Kodak Gold 200 warmth + subtle vignette & soft contrast"
+        case .crispStreet: return "Fuji Classic Chrome + Snapseed Structure/Clarity & sharpness"
+        case .moodyBW: return "Fuji ACROS B&W + crisp micro-contrast & deep blacks"
+        case .nightGlow: return "CineStill 800T tungsten + warm highlight halation bloom"
+        }
+    }
+}
+
 enum FilmstripFilter: String, CaseIterable, Equatable, Hashable {
     case all
     case picked

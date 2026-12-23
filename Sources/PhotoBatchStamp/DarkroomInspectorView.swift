@@ -1,213 +1,302 @@
 import PhotoBatchCore
 import SwiftUI
 
-/// Dedicated focused Darkroom editing panel with film simulation rack (Kodak, Fujifilm, Caffenol, CineStill, Ilford),
-/// live RGB histogram, Snapseed-style Structure/Clarity & Sharpening, Split Toning, Halation, Vignette,
-/// White Balance Eyedropper, Auto Enhance, and Geometry controls.
+/// Dedicated, futuristic Darkroom editing pane with 1-click Quick Refine looks,
+/// visual color-swatch Film Simulation Rack (Fuji, Kodak, Caffenol, CineStill, Ilford),
+/// live RGB Histogram, Snapseed-style Structure/Clarity & Sharpening, Split Toning,
+/// Halation, White Balance Eyedropper, and optional plain-English Tool Guide hints.
 struct DarkroomInspectorView: View {
     @Bindable var viewModel: PhotoBatchViewModel
 
+    @State private var filmCategoryFilter: FilmCategoryTab = .fujifilm
+    @State private var expandQuickLooks = true
     @State private var expandFilm = true
     @State private var expandLight = true
     @State private var expandDetail = true
     @State private var expandSplitTone = false
     @State private var expandGeometry = false
 
-    private let safelightAccent = Color(red: 0.96, green: 0.62, blue: 0.24)
+    private enum FilmCategoryTab: String, CaseIterable {
+        case fujifilm = "Fuji"
+        case kodak = "Kodak"
+        case specialty = "Cult"
+        case all = "All"
+
+        var stocks: [FilmStyleFilter] {
+            switch self {
+            case .fujifilm: return [.none] + FilmStyleFilter.stocks(in: .fujifilm)
+            case .kodak: return [.none] + FilmStyleFilter.stocks(in: .kodak)
+            case .specialty: return [.none] + FilmStyleFilter.stocks(in: .specialty)
+            case .all: return FilmStyleFilter.allCases
+            }
+        }
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 darkroomHeader
-                HistogramView(histogram: viewModel.previewHistogram)
-                    .frame(height: 74)
-                quickToolsRow
 
-                Divider().opacity(0.4)
-
-                DisclosureGroup(isExpanded: $expandFilm) {
-                    filmRackContent
-                        .padding(.top, 8)
-                } label: {
-                    Label("Film Simulation & Grain", systemImage: "film.stack")
-                        .font(.subheadline.weight(.semibold))
+                // Live RGB & Luminance Scope
+                GlassCard(darkroomStyled: true, padding: 10) {
+                    HStack {
+                        Text("LIVE SCOPE")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .tracking(1.2)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if viewModel.activeDarkroomEditCount > 0 {
+                            Text("\(viewModel.activeDarkroomEditCount) active")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(StudioTheme.amberGlow)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(StudioTheme.amberGlow.opacity(0.14), in: Capsule())
+                        }
+                    }
+                    HistogramView(histogram: viewModel.previewHistogram)
+                        .frame(height: 68)
                 }
 
-                Divider().opacity(0.4)
-
-                DisclosureGroup(isExpanded: $expandLight) {
-                    lightAndColorContent
-                        .padding(.top, 8)
-                } label: {
-                    Label("Light & White Balance", systemImage: "sun.max")
-                        .font(.subheadline.weight(.semibold))
+                // 1-Click Beginner Quick Refine Starter Bar
+                GlassCard(darkroomStyled: true) {
+                    DisclosureGroup(isExpanded: $expandQuickLooks) {
+                        quickRefineContent
+                            .padding(.top, 8)
+                    } label: {
+                        Label("Quick Refine Looks", systemImage: "wand.and.stars.inverse")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
                 }
 
-                Divider().opacity(0.4)
-
-                DisclosureGroup(isExpanded: $expandDetail) {
-                    detailAndOpticsContent
-                        .padding(.top, 8)
-                } label: {
-                    Label("Detail & Optics", systemImage: "sparkles.tv")
-                        .font(.subheadline.weight(.semibold))
+                // Visual Film Simulation Rack
+                GlassCard(darkroomStyled: true) {
+                    DisclosureGroup(isExpanded: $expandFilm) {
+                        filmRackContent
+                            .padding(.top, 8)
+                    } label: {
+                        HStack {
+                            Label("Film Simulations", systemImage: "film.stack")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Spacer()
+                            if viewModel.preset.filmFilter != .none {
+                                Text(viewModel.preset.filmFilter.displayName)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(StudioTheme.amberGlow)
+                            }
+                        }
+                    }
                 }
 
-                Divider().opacity(0.4)
-
-                DisclosureGroup(isExpanded: $expandSplitTone) {
-                    splitToningContent
-                        .padding(.top, 8)
-                } label: {
-                    Label("Split Toning", systemImage: "circle.lefthalf.filled")
-                        .font(.subheadline.weight(.semibold))
+                // Light & White Balance
+                GlassCard(darkroomStyled: true) {
+                    DisclosureGroup(isExpanded: $expandLight) {
+                        lightAndColorContent
+                            .padding(.top, 8)
+                    } label: {
+                        Label("Light & White Balance", systemImage: "sun.max")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
                 }
 
-                Divider().opacity(0.4)
+                // Snapseed-Style Detail & Optics
+                GlassCard(darkroomStyled: true) {
+                    DisclosureGroup(isExpanded: $expandDetail) {
+                        detailAndOpticsContent
+                            .padding(.top, 8)
+                    } label: {
+                        Label("Detail & Optics", systemImage: "sparkles.tv")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                }
 
-                DisclosureGroup(isExpanded: $expandGeometry) {
-                    geometryContent
-                        .padding(.top, 8)
-                } label: {
-                    Label("Crop, Flip & Straighten", systemImage: "crop.rotate")
-                        .font(.subheadline.weight(.semibold))
+                // Split Toning
+                GlassCard(darkroomStyled: true) {
+                    DisclosureGroup(isExpanded: $expandSplitTone) {
+                        splitToningContent
+                            .padding(.top, 8)
+                    } label: {
+                        Label("Split Toning", systemImage: "circle.lefthalf.filled")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                }
+
+                // Geometry
+                GlassCard(darkroomStyled: true) {
+                    DisclosureGroup(isExpanded: $expandGeometry) {
+                        geometryContent
+                            .padding(.top, 8)
+                    } label: {
+                        Label("Crop, Flip & Straighten", systemImage: "crop.rotate")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
                 }
             }
-            .padding(14)
+            .padding(12)
         }
-        .background(Color(red: 0.09, green: 0.095, blue: 0.11))
-        .frame(minWidth: 310, idealWidth: 340, maxWidth: 390)
+        .background(StudioTheme.studioPanelDark)
+        .environment(\.colorScheme, .dark)
+        .frame(minWidth: 325, idealWidth: 350, maxWidth: 400)
     }
 
-    // MARK: - Header & Quick Tools
+    // MARK: - Header
 
     private var darkroomHeader: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(safelightAccent)
+                .fill(StudioTheme.amberGlow)
                 .frame(width: 8, height: 8)
-                .shadow(color: safelightAccent.opacity(0.8), radius: 4)
+                .shadow(color: StudioTheme.amberGlow.opacity(0.85), radius: 5)
+
             Text("DARKROOM")
-                .font(.caption.weight(.bold).monospaced())
-                .tracking(1.6)
-                .foregroundStyle(safelightAccent)
+                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                .tracking(1.8)
+                .foregroundStyle(StudioTheme.amberGlow)
 
             Spacer()
 
             Button("Reset") {
-                viewModel.resetSelectedPhotoToOriginal()
+                withAnimation(StudioTheme.quickSpring) {
+                    viewModel.resetSelectedPhotoToOriginal()
+                }
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(viewModel.selectedItem == nil || !viewModel.hasAnyEditsToReset)
 
-            Button("Done") {
-                withAnimation(.easeInOut(duration: 0.18)) {
+            Button {
+                withAnimation(StudioTheme.fluidSpring) {
                     viewModel.workspaceMode = .stamp
                 }
+            } label: {
+                Text("Done")
+                    .font(.system(size: 11.5, weight: .semibold))
             }
             .buttonStyle(.borderedProminent)
-            .tint(safelightAccent)
+            .tint(StudioTheme.amberGlow)
             .controlSize(.small)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    // MARK: - 1-Click Beginner Quick Refine
+
+    private var quickRefineContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if viewModel.showToolHints {
+                GuideCallout(
+                    text: "New here? Tap a 1-click starting look below, then fine-tune any slider—double-click a slider name to reset it.",
+                    accent: StudioTheme.amberGlow
+                )
+            }
+
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                spacing: 6
+            ) {
+                ForEach(QuickRefineLook.allCases) { look in
+                    Button {
+                        withAnimation(StudioTheme.quickSpring) {
+                            viewModel.applyQuickRefineLook(look)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: look.icon)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(StudioTheme.amberGlow)
+                            Text(look.title)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color.white.opacity(0.10), lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(viewModel.selectedItem == nil)
+                    .help(look.explanation)
+                }
+            }
         }
     }
 
-    private var quickToolsRow: some View {
-        HStack(spacing: 6) {
-            Button {
-                viewModel.toggleAutoEnhance()
-            } label: {
-                Label("Auto", systemImage: "wand.and.stars")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .tint(viewModel.preset.tonalAdjustments.autoEnhance ? safelightAccent : nil)
-            .controlSize(.small)
-            .disabled(viewModel.selectedItem == nil)
-            .help("Toggle CoreImage Auto Enhance (⌥⌘E)")
-
-            Button {
-                viewModel.isPickingWhiteBalance.toggle()
-                if viewModel.isPickingWhiteBalance {
-                    viewModel.isCropping = false
-                    viewModel.isComparingSplit = false
-                }
-            } label: {
-                Label("WB Pick", systemImage: "eyedropper")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .tint(viewModel.isPickingWhiteBalance ? safelightAccent : nil)
-            .controlSize(.small)
-            .disabled(viewModel.selectedItem == nil)
-            .help("Click a neutral surface on the photo to balance color (⌥⌘W)")
-
-            Button {
-                viewModel.isComparingSplit.toggle()
-                if viewModel.isComparingSplit {
-                    viewModel.isCropping = false
-                    viewModel.isPickingWhiteBalance = false
-                }
-            } label: {
-                Label("Split", systemImage: "rectangle.split.2x1")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .tint(viewModel.isComparingSplit ? safelightAccent : nil)
-            .controlSize(.small)
-            .disabled(viewModel.selectedItem == nil)
-            .help("Before / After Split Comparison (\\)")
-        }
-    }
-
-    // MARK: - Film Simulation Rack
+    // MARK: - Visual Film Simulation Swatch Rack
 
     private var filmRackContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Picker("Film Stock", selection: $viewModel.preset.filmFilter) {
-                    Text(FilmStyleFilter.none.displayName).tag(FilmStyleFilter.none)
-
-                    Section("Fujifilm-Inspired") {
-                        ForEach(FilmStyleFilter.stocks(in: .fujifilm), id: \.self) { stock in
-                            Text(stock.displayName).tag(stock)
-                        }
-                    }
-                    Section("Kodak-Inspired") {
-                        ForEach(FilmStyleFilter.stocks(in: .kodak), id: \.self) { stock in
-                            Text(stock.displayName).tag(stock)
-                        }
-                    }
-                    Section("Cult & Experimental") {
-                        ForEach(FilmStyleFilter.stocks(in: .specialty), id: \.self) { stock in
-                            Text(stock.displayName).tag(stock)
-                        }
-                    }
+            Picker("Brand", selection: $filmCategoryFilter) {
+                ForEach(FilmCategoryTab.allCases, id: \.self) { tab in
+                    Text(tab.rawValue).tag(tab)
                 }
-                .labelsHidden()
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
 
-                if viewModel.preset.filmFilter != .none || viewModel.preset.filmGrainAmount != nil {
-                    Button("Clear") {
-                        viewModel.preset.filmFilter = .none
-                        viewModel.preset.filmFilterIntensity = 1.0
-                        viewModel.preset.filmGrainAmount = nil
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                spacing: 6
+            ) {
+                ForEach(filmCategoryFilter.stocks, id: \.self) { stock in
+                    let isSelected = viewModel.preset.filmFilter == stock
+                    Button {
+                        withAnimation(StudioTheme.quickSpring) {
+                            viewModel.preset.filmFilter = stock
+                        }
+                    } label: {
+                        HStack(spacing: 7) {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [stock.swatchColors.0, stock.swatchColors.1],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 18, height: 18)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .stroke(Color.white.opacity(0.25), lineWidth: 0.6)
+                                )
+
+                            Text(stock.displayName)
+                                .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? .white : Color.white.opacity(0.84))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isSelected ? StudioTheme.amberGlow.opacity(0.20) : Color.white.opacity(0.05))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(isSelected ? StudioTheme.amberGlow : Color.white.opacity(0.09), lineWidth: isSelected ? 1.25 : 0.75)
+                        )
                     }
-                    .buttonStyle(.link)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
+                    .help(stock.subtitle)
                 }
             }
 
-            Text(viewModel.preset.filmFilter.subtitle)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-
             if viewModel.preset.filmFilter != .none {
-                DarkroomSlider(
+                Text(viewModel.preset.filmFilter.subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+
+                FluidSlider(
                     title: "Simulation Strength",
+                    hint: "Blend film look smoothly with your original colors.",
+                    showHint: viewModel.showToolHints,
                     value: $viewModel.preset.filmFilterIntensity,
                     range: 0.0...1.0,
                     resetValue: 1.0,
@@ -215,21 +304,25 @@ struct DarkroomInspectorView: View {
                 )
             }
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text("Film Grain")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5, weight: viewModel.preset.filmGrainAmount != nil ? .semibold : .regular))
+                        .foregroundStyle(viewModel.preset.filmGrainAmount != nil ? .primary : .secondary)
                     Spacer()
                     if viewModel.preset.filmGrainAmount != nil {
-                        Button("Stock Default") {
+                        Button("Auto") {
                             viewModel.preset.filmGrainAmount = nil
                         }
                         .buttonStyle(.link)
                         .controlSize(.mini)
                     }
                     Text(String(format: "%.0f%%", viewModel.effectiveGrainAmount * 100))
-                        .font(.caption.monospacedDigit())
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Color.white.opacity(0.06), in: Capsule())
                 }
                 Slider(
                     value: Binding(
@@ -239,6 +332,7 @@ struct DarkroomInspectorView: View {
                     in: 0.0...1.0
                 )
                 .controlSize(.small)
+                .tint(StudioTheme.amberGlow)
             }
         }
     }
@@ -247,80 +341,120 @@ struct DarkroomInspectorView: View {
 
     private var lightAndColorContent: some View {
         VStack(alignment: .leading, spacing: 9) {
-            DarkroomSlider(
+            // Instant Auto Enhance + Eyedropper actions
+            HStack(spacing: 6) {
+                Button {
+                    viewModel.toggleAutoEnhance()
+                } label: {
+                    Label(
+                        viewModel.preset.tonalAdjustments.autoEnhance ? "Auto Enhance On" : "Auto Enhance",
+                        systemImage: "wand.and.stars"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(viewModel.preset.tonalAdjustments.autoEnhance ? StudioTheme.fujiEmerald : nil)
+                .controlSize(.small)
+                .disabled(viewModel.selectedItem == nil)
+
+                Button {
+                    viewModel.isPickingWhiteBalance.toggle()
+                    if viewModel.isPickingWhiteBalance {
+                        viewModel.isCropping = false
+                        viewModel.isComparingSplit = false
+                    }
+                } label: {
+                    Label("WB Eyedropper", systemImage: "eyedropper")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(viewModel.isPickingWhiteBalance ? StudioTheme.amberGlow : nil)
+                .controlSize(.small)
+                .disabled(viewModel.selectedItem == nil)
+            }
+
+            FluidSlider(
                 title: "Exposure",
+                hint: "Overall brightness like adjusting camera shutter or ISO.",
+                showHint: viewModel.showToolHints,
                 value: $viewModel.preset.tonalAdjustments.exposureEV,
                 range: -2.0...2.0,
                 resetValue: 0.0,
                 format: { String(format: "%+.2f EV", $0) }
             )
-            DarkroomSlider(
-                title: "Brightness",
-                value: $viewModel.preset.tonalAdjustments.brightness,
-                range: -0.4...0.4,
-                resetValue: 0.0,
-                format: { String(format: "%+.2f", $0) }
-            )
-            DarkroomSlider(
+            FluidSlider(
                 title: "Contrast",
                 value: $viewModel.preset.tonalAdjustments.contrast,
                 range: 0.5...1.5,
                 resetValue: 1.0,
                 format: { String(format: "%.2f", $0) }
             )
-            DarkroomSlider(
+            FluidSlider(
                 title: "Highlights",
+                hint: "Slide left to recover bright skies & blown highlights.",
+                showHint: viewModel.showToolHints,
                 value: $viewModel.preset.tonalAdjustments.highlights,
                 range: 0.0...1.0,
                 resetValue: 1.0,
                 format: { String(format: "%.2f", $0) }
             )
-            DarkroomSlider(
+            FluidSlider(
                 title: "Shadows",
+                hint: "Slide right to open up dark shadow detail.",
+                showHint: viewModel.showToolHints,
                 value: $viewModel.preset.tonalAdjustments.shadows,
                 range: -0.5...1.0,
                 resetValue: 0.0,
                 format: { String(format: "%+.2f", $0) }
             )
-            DarkroomSlider(
+            FluidSlider(
                 title: "Whites",
                 value: $viewModel.preset.tonalAdjustments.whites,
                 range: -0.25...0.25,
                 resetValue: 0.0,
                 format: { String(format: "%+.0f", $0 * 400) }
             )
-            DarkroomSlider(
+            FluidSlider(
                 title: "Blacks",
                 value: $viewModel.preset.tonalAdjustments.blacks,
                 range: -0.25...0.25,
                 resetValue: 0.0,
                 format: { String(format: "%+.0f", $0 * 400) }
             )
+            FluidSlider(
+                title: "Brightness",
+                value: $viewModel.preset.tonalAdjustments.brightness,
+                range: -0.4...0.4,
+                resetValue: 0.0,
+                format: { String(format: "%+.2f", $0) }
+            )
 
-            Divider().opacity(0.35)
+            Divider().opacity(0.3)
 
-            DarkroomSlider(
+            FluidSlider(
                 title: "Warmth (Temp)",
                 value: $viewModel.preset.tonalAdjustments.temperatureDelta,
                 range: -1800...1800,
                 resetValue: 0.0,
                 format: { String(format: "%+.0fK", $0) }
             )
-            DarkroomSlider(
+            FluidSlider(
                 title: "Tint (Green ↔ Magenta)",
                 value: $viewModel.preset.tonalAdjustments.tintDelta,
                 range: -100...100,
                 resetValue: 0.0,
                 format: { String(format: "%+.0f", $0) }
             )
-            DarkroomSlider(
+            FluidSlider(
                 title: "Vibrance",
+                hint: "Boosts muted colors gently while protecting skin tones.",
+                showHint: viewModel.showToolHints,
                 value: $viewModel.preset.tonalAdjustments.vibrance,
                 range: -1.0...1.0,
                 resetValue: 0.0,
                 format: { String(format: "%+.0f%%", $0 * 100) }
             )
-            DarkroomSlider(
+            FluidSlider(
                 title: "Saturation",
                 value: $viewModel.preset.tonalAdjustments.saturation,
                 range: 0.0...2.0,
@@ -330,36 +464,48 @@ struct DarkroomInspectorView: View {
         }
     }
 
-    // MARK: - Detail & Optics (Snapseed-Style Structure/Clarity + Sharpness + Halation + Vignette)
+    // MARK: - Snapseed-Style Detail & Optics
 
     private var detailAndOpticsContent: some View {
         VStack(alignment: .leading, spacing: 9) {
-            DarkroomSlider(
+            FluidSlider(
                 title: "Structure / Clarity",
+                hint: "Snapseed-style texture punch (+ crisp depth, − soft dream glow).",
+                showHint: viewModel.showToolHints,
                 value: $viewModel.preset.tonalAdjustments.clarity,
                 range: -1.0...1.0,
                 resetValue: 0.0,
+                accent: StudioTheme.cyanPulse,
                 format: { String(format: "%+.0f%%", $0 * 100) }
             )
-            DarkroomSlider(
+            FluidSlider(
                 title: "Sharpening",
+                hint: "Crisps fine edges without adding color speckle.",
+                showHint: viewModel.showToolHints,
                 value: $viewModel.preset.tonalAdjustments.sharpness,
                 range: 0.0...1.0,
                 resetValue: 0.0,
+                accent: StudioTheme.cyanPulse,
                 format: { String(format: "%.0f%%", $0 * 100) }
             )
-            DarkroomSlider(
+            FluidSlider(
                 title: "Halation / Bloom",
+                hint: "Warm analog red-orange glow around bright lamps & highlights.",
+                showHint: viewModel.showToolHints,
                 value: $viewModel.preset.tonalAdjustments.halation,
                 range: 0.0...1.0,
                 resetValue: 0.0,
+                accent: StudioTheme.amberGlow,
                 format: { String(format: "%.0f%%", $0 * 100) }
             )
-            DarkroomSlider(
+            FluidSlider(
                 title: "Lens Vignette",
+                hint: "Subtly darkens corners to draw the eye to your subject.",
+                showHint: viewModel.showToolHints,
                 value: $viewModel.preset.tonalAdjustments.vignette,
                 range: 0.0...1.0,
                 resetValue: 0.0,
+                accent: StudioTheme.amberGlow,
                 format: { String(format: "%.0f%%", $0 * 100) }
             )
         }
@@ -369,6 +515,13 @@ struct DarkroomInspectorView: View {
 
     private var splitToningContent: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if viewModel.showToolHints {
+                GuideCallout(
+                    text: "Color highlights and shadows separately—for example warm gold highlights with cool teal shadows.",
+                    accent: StudioTheme.fujiEmerald
+                )
+            }
+
             HStack {
                 ColorPicker("Highlights Tint", selection: highlightTintBinding, supportsOpacity: false)
                 Spacer()
@@ -377,7 +530,7 @@ struct DarkroomInspectorView: View {
                     .font(.caption.monospaced())
                     .frame(width: 78)
             }
-            DarkroomSlider(
+            FluidSlider(
                 title: "Highlight Strength",
                 value: $viewModel.preset.tonalAdjustments.splitToneHighlightStrength,
                 range: 0.0...1.0,
@@ -385,7 +538,7 @@ struct DarkroomInspectorView: View {
                 format: { String(format: "%.0f%%", $0 * 100) }
             )
 
-            Divider().opacity(0.35)
+            Divider().opacity(0.3)
 
             HStack {
                 ColorPicker("Shadows Tint", selection: shadowTintBinding, supportsOpacity: false)
@@ -395,7 +548,7 @@ struct DarkroomInspectorView: View {
                     .font(.caption.monospaced())
                     .frame(width: 78)
             }
-            DarkroomSlider(
+            FluidSlider(
                 title: "Shadow Strength",
                 value: $viewModel.preset.tonalAdjustments.splitToneShadowStrength,
                 range: 0.0...1.0,
@@ -439,7 +592,7 @@ struct DarkroomInspectorView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(safelightAccent)
+                .tint(StudioTheme.amberGlow)
                 .controlSize(.small)
                 .disabled(viewModel.selectedItem == nil || viewModel.isRunningAutoCrop)
 
@@ -473,7 +626,7 @@ struct DarkroomInspectorView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .tint(viewModel.preset.rotation.flipHorizontal ? safelightAccent : nil)
+                .tint(viewModel.preset.rotation.flipHorizontal ? StudioTheme.amberGlow : nil)
                 .controlSize(.small)
                 .disabled(viewModel.selectedItem == nil)
 
@@ -484,37 +637,15 @@ struct DarkroomInspectorView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .tint(viewModel.preset.rotation.flipVertical ? safelightAccent : nil)
+                .tint(viewModel.preset.rotation.flipVertical ? StudioTheme.amberGlow : nil)
                 .controlSize(.small)
                 .disabled(viewModel.selectedItem == nil)
             }
 
-            HStack {
-                Text("Batch 90°")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    viewModel.preset.rotation = viewModel.preset.rotation.rotatedCounterClockwise()
-                } label: {
-                    Image(systemName: "rotate.left")
-                }
-                .controlSize(.small)
-
-                Text("\(viewModel.preset.rotation.normalizedQuarterTurns * 90)°")
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 34)
-
-                Button {
-                    viewModel.preset.rotation = viewModel.preset.rotation.rotatedClockwise()
-                } label: {
-                    Image(systemName: "rotate.right")
-                }
-                .controlSize(.small)
-            }
-
-            DarkroomSlider(
+            FluidSlider(
                 title: "Straighten (Auto-Trim)",
+                hint: "Levels crooked horizons and automatically trims corners.",
+                showHint: viewModel.showToolHints,
                 value: $viewModel.preset.rotation.fineDegrees,
                 range: -15.0...15.0,
                 resetValue: 0.0,
@@ -537,34 +668,5 @@ struct DarkroomInspectorView: View {
             get: { viewModel.color(from: viewModel.preset.tonalAdjustments.splitToneShadowHex, fallback: RGBAColor(red: 0.29, green: 0.49, blue: 0.54)) },
             set: { viewModel.preset.tonalAdjustments.splitToneShadowHex = viewModel.hexString(from: $0, includeAlpha: false) }
         )
-    }
-}
-
-/// Darkroom slider supporting double-click on the label to reset cleanly to its neutral value.
-private struct DarkroomSlider: View {
-    let title: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let resetValue: Double
-    let format: (Double) -> String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(abs(value - resetValue) > 1e-4 ? .primary : .secondary)
-                    .onTapGesture(count: 2) {
-                        value = resetValue
-                    }
-                    .help("Double-click to reset \(title)")
-                Spacer()
-                Text(format(value))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(abs(value - resetValue) > 1e-4 ? Color.orange : Color.secondary)
-            }
-            Slider(value: $value, in: range)
-                .controlSize(.small)
-        }
     }
 }
