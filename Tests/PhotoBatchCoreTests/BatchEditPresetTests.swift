@@ -55,7 +55,8 @@ final class BatchEditPresetTests: XCTestCase {
                 anchorVerticalBias: 0.05
             ),
             blurMatFrame: BlurMatFrameOptions(
-                squareCanvas: true,
+                showOuterMat: false,
+                squareCanvas: false,
                 outerMarginRatio: 0.08,
                 blurBorderRatio: 0.072,
                 blurRadiusRatio: 0.022,
@@ -154,7 +155,8 @@ final class BatchEditPresetTests: XCTestCase {
         XCTAssertEqual(BatchEditPreset().stampAlignment, .center)
         XCTAssertEqual(BatchEditPreset.galleryBlurMat.placement, .blurMatFrame)
         XCTAssertFalse(BatchEditPreset.galleryBlurMat.showDataStamp)
-        XCTAssertTrue(BatchEditPreset.galleryBlurMat.blurMatFrame.squareCanvas)
+        XCTAssertTrue(BatchEditPreset.galleryBlurMat.blurMatFrame.showOuterMat)
+        XCTAssertFalse(BatchEditPreset.galleryBlurMat.blurMatFrame.squareCanvas)
     }
 
     func testNormalizedCropRectClampingAndCoordinateConversion() {
@@ -237,6 +239,7 @@ final class BatchEditPresetTests: XCTestCase {
         let decodedPreset = try JSONDecoder().decode(BatchEditPreset.self, from: legacyPresetJSON)
         XCTAssertTrue(decodedPreset.showDataStamp)
         XCTAssertEqual(decodedPreset.stampAlignment, .center)
-        XCTAssertTrue(decodedPreset.blurMatFrame.squareCanvas)
+        XCTAssertTrue(decodedPreset.blurMatFrame.showOuterMat)
+        XCTAssertFalse(decodedPreset.blurMatFrame.squareCanvas)
     }
 }

@@ -323,23 +323,34 @@ struct InspectorView: View {
 
             case .blurMatFrame:
                 if viewModel.showToolHints {
-                    GuideCallout(text: "Gallery frame with a crisp outer border, softly blurred photo surround, and thin inner keyline.")
+                    GuideCallout(text: "Softly blurred photo surround with thin inner keyline, plus an optional equal-width outer white mat.")
                 }
 
-                Toggle("Square 1:1 Gallery Canvas", isOn: $viewModel.preset.blurMatFrame.squareCanvas)
+                Toggle("Add Outer White Mat", isOn: $viewModel.preset.blurMatFrame.showOuterMat)
                     .font(.system(size: 12))
 
-                FluidSlider(
-                    title: "Outer Mat Margin",
-                    value: Binding(
-                        get: { Double(viewModel.preset.blurMatFrame.outerMarginRatio) },
-                        set: { viewModel.preset.blurMatFrame.outerMarginRatio = CGFloat($0) }
-                    ),
-                    range: 0.0...0.18,
-                    resetValue: 0.08,
-                    accent: StudioTheme.cyanPulse,
-                    format: { String(format: "%.1f%%", $0 * 100) }
-                )
+                if viewModel.preset.blurMatFrame.showOuterMat {
+                    FluidSlider(
+                        title: "Outer Mat Width",
+                        value: Binding(
+                            get: { Double(viewModel.preset.blurMatFrame.outerMarginRatio) },
+                            set: { viewModel.preset.blurMatFrame.outerMarginRatio = CGFloat($0) }
+                        ),
+                        range: 0.01...0.18,
+                        resetValue: 0.08,
+                        accent: StudioTheme.cyanPulse,
+                        format: { String(format: "%.1f%%", $0 * 100) }
+                    )
+                    HStack {
+                        ColorPicker("Outer Color", selection: blurOuterColorBinding, supportsOpacity: false)
+                        Spacer()
+                        TextField("#FFFFFF", text: $viewModel.preset.blurMatFrame.outerBorderColorHex)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption.monospaced())
+                            .frame(width: 82)
+                    }
+                }
+
                 FluidSlider(
                     title: "Blurred Photo Mat",
                     value: Binding(
@@ -373,14 +384,6 @@ struct InspectorView: View {
                     accent: StudioTheme.cyanPulse,
                     format: { String(format: "%.2f%%", $0 * 100) }
                 )
-                HStack {
-                    ColorPicker("Outer Color", selection: blurOuterColorBinding, supportsOpacity: false)
-                    Spacer()
-                    TextField("#FFFFFF", text: $viewModel.preset.blurMatFrame.outerBorderColorHex)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption.monospaced())
-                        .frame(width: 82)
-                }
                 HStack {
                     ColorPicker("Keyline Color", selection: blurKeylineColorBinding, supportsOpacity: false)
                     Spacer()

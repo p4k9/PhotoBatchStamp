@@ -106,7 +106,9 @@ public struct StampAnchorGeometry: Equatable, Sendable {
         case .blurMatFrame:
             let opts = preset.blurMatFrame
             let blurMatBorder = max(0, (referenceEdge * max(0, opts.blurBorderRatio)).rounded())
-            let baseOuter = max(0, (referenceEdge * max(0, opts.outerMarginRatio)).rounded())
+            let outerBorder = opts.showOuterMat
+                ? max(0, (referenceEdge * max(0, opts.outerMarginRatio)).rounded())
+                : 0
 
             let matWidth = width + blurMatBorder * 2.0
             let matHeight = height + blurMatBorder * 2.0
@@ -115,23 +117,19 @@ public struct StampAnchorGeometry: Equatable, Sendable {
             let matOriginX: CGFloat
             let matOriginY: CGFloat
 
-            if opts.squareCanvas {
-                let side = max(matWidth, matHeight) + baseOuter * 2.0
+            if opts.showOuterMat && opts.squareCanvas {
+                let side = max(matWidth, matHeight) + outerBorder * 2.0
                 canvasSize = CGSize(width: side, height: side)
                 matOriginX = ((side - matWidth) / 2.0).rounded()
                 matOriginY = ((side - matHeight) / 2.0).rounded()
             } else {
-                let outerSide = baseOuter
-                let outerTop = baseOuter
-                let outerBottom = preset.showDataStamp
-                    ? max(baseOuter, (referenceEdge * 0.11).rounded())
-                    : baseOuter
+                // Equal uniform outer white mat width on all 4 sides (or 0 when showOuterMat is false).
                 canvasSize = CGSize(
-                    width: matWidth + outerSide * 2.0,
-                    height: matHeight + outerTop + outerBottom
+                    width: matWidth + outerBorder * 2.0,
+                    height: matHeight + outerBorder * 2.0
                 )
-                matOriginX = outerSide
-                matOriginY = outerBottom
+                matOriginX = outerBorder
+                matOriginY = outerBorder
             }
 
             let matRect = CGRect(x: matOriginX, y: matOriginY, width: matWidth, height: matHeight)
@@ -142,17 +140,32 @@ public struct StampAnchorGeometry: Equatable, Sendable {
                 height: height
             )
 
-            let bandMinX = matRect.minX
-            let bandWidth = max(1, matRect.width)
-            let bottomOuterHeight = max(1, matRect.minY)
             let anchorX = canvasSize.width / 2.0
-            let anchorY = bottomOuterHeight * 0.5
-            let anchorBandRect = CGRect(
-                x: bandMinX,
-                y: 0,
-                width: bandWidth,
-                height: bottomOuterHeight
-            )
+            let anchorBandRect: CGRect
+            let anchorY: CGFloat
+
+            if opts.showOuterMat && matRect.minY >= 4 {
+                // Place optional stamp centered vertically inside the bottom outer white mat,
+                // horizontally flush with the blurred photo mat edges.
+                let bottomOuterHeight = matRect.minY
+                anchorY = bottomOuterHeight * 0.5
+                anchorBandRect = CGRect(
+                    x: matRect.minX,
+                    y: 0,
+                    width: max(1, matRect.width),
+                    height: bottomOuterHeight
+                )
+            } else {
+                // Outer white mat disabled: place optional stamp cleanly in the bottom blurred photo mat strip.
+                let bottomStripHeight = max(fontSize * 1.4, blurMatBorder)
+                anchorY = bottomStripHeight * 0.5
+                anchorBandRect = CGRect(
+                    x: imageRect.minX,
+                    y: 0,
+                    width: max(1, imageRect.width),
+                    height: bottomStripHeight
+                )
+            }
 
             return StampAnchorGeometry(
                 canvasSize: canvasSize,
@@ -162,7 +175,7 @@ public struct StampAnchorGeometry: Equatable, Sendable {
                 anchorBandRect: anchorBandRect,
                 fontSize: fontSize,
                 itemSpacing: itemSpacing,
-                maxStampWidth: bandWidth
+                maxStampWidth: anchorBandRect.width
             )
 
         case .burnedIn:

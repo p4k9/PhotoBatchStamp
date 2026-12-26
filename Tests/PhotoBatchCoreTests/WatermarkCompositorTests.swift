@@ -531,18 +531,25 @@ final class WatermarkCompositorTests: XCTestCase {
         }
     }
 
-    func testBlurMatFrameProducesSquareOuterMatBlurredSurroundAndKeyline() throws {
+    func testBlurMatFrameProducesUniformOuterMatOptionalToggleBlurredSurroundAndKeyline() throws {
         let source = TestImageFactory.makeSolidImage(width: 600, height: 400, red: 0.22, green: 0.34, blue: 0.48)
         let preset = BatchEditPreset.galleryBlurMat
 
+        // 1. With outer white mat enabled: all 4 outer white mat dimensions are identical!
         let result = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: preset)
         let rendered = try compositor.renderCGImage(from: result)
 
-        // Square 1:1 gallery canvas by default
-        XCTAssertEqual(rendered.width, rendered.height, "Square canvas should output a 1:1 gallery frame")
-        XCTAssertGreaterThan(rendered.width, 600)
         XCTAssertNil(result.stampDrawnRect, "galleryBlurMat defaults to hidden data stamp")
         let matRect = try XCTUnwrap(result.geometry.blurMatRect)
+        let outerLeft = matRect.minX
+        let outerRight = result.geometry.canvasSize.width - matRect.maxX
+        let outerBottom = matRect.minY
+        let outerTop = result.geometry.canvasSize.height - matRect.maxY
+
+        XCTAssertGreaterThan(outerLeft, 0)
+        XCTAssertEqual(outerLeft, outerRight, accuracy: 0.5, "Left and right outer white mat widths must match")
+        XCTAssertEqual(outerLeft, outerTop, accuracy: 0.5, "Top outer white mat width must match side width")
+        XCTAssertEqual(outerLeft, outerBottom, accuracy: 0.5, "Bottom outer white mat width must match side width")
         XCTAssertTrue(matRect.contains(result.geometry.imageRect))
         XCTAssertGreaterThan(matRect.width, result.geometry.imageRect.width)
 
@@ -565,11 +572,18 @@ final class WatermarkCompositorTests: XCTestCase {
         let keylinePx = TestImageFactory.samplePixelBottomLeft(in: rendered, x: keylineX, y: keylineY)
         XCTAssertGreaterThan(keylinePx.r, 200, "Inner keyline should be bright off-white separating sharp photo from blurred mat")
 
-        // Follow-aspect mode produces a non-square landscape output
-        var nonSquare = preset
-        nonSquare.blurMatFrame.squareCanvas = false
-        let landscapeResult = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: nonSquare)
-        XCTAssertGreaterThan(landscapeResult.geometry.canvasSize.width, landscapeResult.geometry.canvasSize.height)
+        // 2. With outer white mat disabled: zero white outer border, blurred photo mat reaches all 4 edges!
+        var noOuterMat = preset
+        noOuterMat.blurMatFrame.showOuterMat = false
+        let noOuterResult = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: noOuterMat)
+        let noOuterRendered = try compositor.renderCGImage(from: noOuterResult)
+        let noOuterMatRect = try XCTUnwrap(noOuterResult.geometry.blurMatRect)
+
+        XCTAssertEqual(noOuterMatRect.origin, .zero)
+        XCTAssertEqual(noOuterMatRect.size, noOuterResult.geometry.canvasSize)
+        let edgeCorner = TestImageFactory.samplePixelBottomLeft(in: noOuterRendered, x: 4, y: 4)
+        XCTAssertGreaterThan(edgeCorner.b, edgeCorner.r, "Without outer mat, corner pixel should be blurred photo mat color")
+        XCTAssertLessThan(edgeCorner.r, 140)
     }
 
     func testStampAlignmentLeftCenterAndRight() throws {

@@ -292,11 +292,13 @@ public struct BorderFrameOptions: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// Geometry and color parameters for `.blurMatFrame` gallery framing (outer white mat + blurred photo mat + crisp keyline).
+/// Geometry and color parameters for `.blurMatFrame` gallery framing (optional uniform outer white mat + blurred photo mat + crisp keyline).
 public struct BlurMatFrameOptions: Codable, Equatable, Hashable, Sendable {
-    /// When `true`, expands the outer mat into a balanced 1:1 square gallery canvas.
+    /// When `true`, adds a uniform-width outer mat around all four sides of the blurred photo mat.
+    public var showOuterMat: Bool
+    /// Legacy option; when `true` (and `showOuterMat == true`), expands the outer mat to a 1:1 square canvas. Defaults to `false` for equal margins on all sides.
     public var squareCanvas: Bool
-    /// Minimum outer white border margin ratio relative to the photo's shorter edge.
+    /// Uniform outer mat width ratio relative to the photo's shorter edge (applied equally to top, bottom, left, and right).
     public var outerMarginRatio: CGFloat
     /// Width of the softly blurred photo mat band around all 4 sides (relative to photo's shorter edge).
     public var blurBorderRatio: CGFloat
@@ -310,7 +312,8 @@ public struct BlurMatFrameOptions: Codable, Equatable, Hashable, Sendable {
     public var keylineColorHex: String
 
     public init(
-        squareCanvas: Bool = true,
+        showOuterMat: Bool = true,
+        squareCanvas: Bool = false,
         outerMarginRatio: CGFloat = 0.08,
         blurBorderRatio: CGFloat = 0.072,
         blurRadiusRatio: CGFloat = 0.022,
@@ -318,6 +321,7 @@ public struct BlurMatFrameOptions: Codable, Equatable, Hashable, Sendable {
         outerBorderColorHex: String = "#FFFFFF",
         keylineColorHex: String = "#E6E3DC"
     ) {
+        self.showOuterMat = showOuterMat
         self.squareCanvas = squareCanvas
         self.outerMarginRatio = outerMarginRatio
         self.blurBorderRatio = blurBorderRatio
@@ -325,6 +329,23 @@ public struct BlurMatFrameOptions: Codable, Equatable, Hashable, Sendable {
         self.keylineWidthRatio = keylineWidthRatio
         self.outerBorderColorHex = outerBorderColorHex
         self.keylineColorHex = keylineColorHex
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case showOuterMat, squareCanvas, outerMarginRatio, blurBorderRatio
+        case blurRadiusRatio, keylineWidthRatio, outerBorderColorHex, keylineColorHex
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.showOuterMat = try c.decodeIfPresent(Bool.self, forKey: .showOuterMat) ?? true
+        self.squareCanvas = try c.decodeIfPresent(Bool.self, forKey: .squareCanvas) ?? false
+        self.outerMarginRatio = try c.decodeIfPresent(CGFloat.self, forKey: .outerMarginRatio) ?? 0.08
+        self.blurBorderRatio = try c.decodeIfPresent(CGFloat.self, forKey: .blurBorderRatio) ?? 0.072
+        self.blurRadiusRatio = try c.decodeIfPresent(CGFloat.self, forKey: .blurRadiusRatio) ?? 0.022
+        self.keylineWidthRatio = try c.decodeIfPresent(CGFloat.self, forKey: .keylineWidthRatio) ?? 0.006
+        self.outerBorderColorHex = try c.decodeIfPresent(String.self, forKey: .outerBorderColorHex) ?? "#FFFFFF"
+        self.keylineColorHex = try c.decodeIfPresent(String.self, forKey: .keylineColorHex) ?? "#E6E3DC"
     }
 }
 
@@ -536,7 +557,7 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         burnedIn: BurnedInOptions()
     )
 
-    /// Gallery Blur Mat preset: crisp white 1:1 outer border, softly blurred photo mat, thin off-white keyline, and clean stamp-free presentation.
+    /// Gallery Blur Mat preset: optional uniform outer white border, softly blurred photo mat, thin off-white keyline, and clean stamp-free presentation.
     public static let galleryBlurMat = BatchEditPreset(
         rotation: .zero,
         crop: nil,
@@ -557,7 +578,8 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         placement: .blurMatFrame,
         borderFrame: BorderFrameOptions(),
         blurMatFrame: BlurMatFrameOptions(
-            squareCanvas: true,
+            showOuterMat: true,
+            squareCanvas: false,
             outerMarginRatio: 0.08,
             blurBorderRatio: 0.072,
             blurRadiusRatio: 0.022,
