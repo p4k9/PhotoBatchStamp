@@ -180,23 +180,48 @@ public struct StampAnchorGeometry: Equatable, Sendable {
 
         case .filmStripFrame:
             let opts = preset.filmStripFrame
-            let railHeight = max(24, (referenceEdge * max(0.06, opts.railHeightRatio)).rounded())
-            let sideRebate = max(8, (referenceEdge * 0.026).rounded())
-            let canvasSize = CGSize(
-                width: width + sideRebate * 2.0,
-                height: height + railHeight * 2.0
-            )
-            let imageRect = CGRect(x: sideRebate, y: railHeight, width: width, height: height)
+            let isVertical = opts.orientation.isVertical(for: CGSize(width: width, height: height))
+            let railThickness = max(32, (referenceEdge * max(0.10, opts.railHeightRatio)).rounded())
+            let endRebateRatio: CGFloat = opts.showNeighborFramePeek ? 0.088 : 0.036
+            let endRebate = max(12, (referenceEdge * endRebateRatio).rounded())
 
-            // Reserve the inner rebate strip between the bottom sprocket holes and photo edge for optional stamp
-            let bandHeight = max(12, (railHeight * 0.34).rounded())
-            let anchorY = railHeight - bandHeight * 0.55
-            let anchorBandRect = CGRect(
-                x: imageRect.minX,
-                y: max(0, anchorY - bandHeight / 2.0),
-                width: max(1, imageRect.width),
-                height: bandHeight
-            )
+            let canvasSize: CGSize
+            let imageRect: CGRect
+            let anchorBandRect: CGRect
+            let anchorY: CGFloat
+
+            if isVertical {
+                // Vertical 35mm scan: sprocket rails on left & right; inter-frame dividers on top & bottom
+                canvasSize = CGSize(
+                    width: width + railThickness * 2.0,
+                    height: height + endRebate * 2.0
+                )
+                imageRect = CGRect(x: railThickness, y: endRebate, width: width, height: height)
+                let bandH = max(14, (endRebate * 0.65).rounded())
+                anchorY = endRebate * 0.5
+                anchorBandRect = CGRect(
+                    x: imageRect.minX,
+                    y: max(0, anchorY - bandH / 2.0),
+                    width: max(1, imageRect.width),
+                    height: bandH
+                )
+            } else {
+                // Horizontal 35mm strip: sprocket rails on top & bottom; inter-frame dividers on left & right
+                canvasSize = CGSize(
+                    width: width + endRebate * 2.0,
+                    height: height + railThickness * 2.0
+                )
+                imageRect = CGRect(x: endRebate, y: railThickness, width: width, height: height)
+                // Inner rebate strip between bottom sprocket holes and bottom photo gate edge
+                let bandH = max(12, (railThickness * 0.28).rounded())
+                anchorY = railThickness - bandH * 0.52
+                anchorBandRect = CGRect(
+                    x: imageRect.minX,
+                    y: max(0, anchorY - bandH / 2.0),
+                    width: max(1, imageRect.width),
+                    height: bandH
+                )
+            }
 
             return StampAnchorGeometry(
                 canvasSize: canvasSize,
@@ -204,7 +229,7 @@ public struct StampAnchorGeometry: Equatable, Sendable {
                 blurMatRect: nil,
                 anchorPoint: CGPoint(x: canvasSize.width / 2.0, y: anchorY),
                 anchorBandRect: anchorBandRect,
-                fontSize: max(8.0, (fontSize * 0.78).rounded()),
+                fontSize: max(8.0, (fontSize * 0.72).rounded()),
                 itemSpacing: itemSpacing * 0.85,
                 maxStampWidth: anchorBandRect.width
             )

@@ -50,6 +50,7 @@ public final class WatermarkCompositor: @unchecked Sendable {
     private let textRenderer: StampTextRenderer
     private let adjustmentPipeline: ImageAdjustmentPipeline
     private let exifReader: ExifReader
+    private let filmStripRenderer: FilmStripScannerRenderer
 
     public init(
         ciContext: CIContext = CIContext(options: [
@@ -66,6 +67,7 @@ public final class WatermarkCompositor: @unchecked Sendable {
         self.textRenderer = textRenderer
         self.adjustmentPipeline = adjustmentPipeline
         self.exifReader = exifReader
+        self.filmStripRenderer = FilmStripScannerRenderer(textRenderer: textRenderer)
     }
 
     // MARK: - Public Compositing API
@@ -419,26 +421,14 @@ public final class WatermarkCompositor: @unchecked Sendable {
         preset: BatchEditPreset
     ) -> CompositeResult {
         let canvasRect = CGRect(origin: .zero, size: geometry.canvasSize)
-        let opts = preset.filmStripFrame
-        let baseColor = ColorHexParser.parse(opts.filmBaseColorHex, fallback: RGBAColor(red: 0.067, green: 0.067, blue: 0.075, alpha: 1.0))
-        var composed = CIImage(color: baseColor.ciColor).cropped(to: canvasRect)
-
-        // Position crisp edited photograph in the celluloid frame gate
-        let positionedPhoto = adjustedImage.transformed(
-            by: CGAffineTransform(
-                translationX: geometry.imageRect.origin.x - adjustedImage.extent.origin.x,
-                y: geometry.imageRect.origin.y - adjustedImage.extent.origin.y
-            )
+        var composed = filmStripRenderer.render(
+            adjustedImage: adjustedImage,
+            geometry: geometry,
+            preset: preset
         )
-        composed = positionedPhoto.composited(over: composed).cropped(to: canvasRect)
 
-        // Overlay 35mm sprocket perforations & glowing amber film rebate edge markings
-        if let filmOverlay = renderFilmStripChrome(geometry: geometry, preset: preset) {
-            composed = filmOverlay.composited(over: composed).cropped(to: canvasRect)
-        }
-
-        // Optional user data stamp in the bottom rebate band
-        let textColor = ColorHexParser.parse(preset.textColorHex, fallback: RGBAColor(red: 0.95, green: 0.66, blue: 0.23, alpha: 1.0))
+        // Optional user data stamp in the inner rebate band
+        let textColor = ColorHexParser.parse(preset.textColorHex, fallback: RGBAColor(red: 0.94, green: 0.64, blue: 0.23, alpha: 1.0))
         var drawnRect: CGRect?
         var captionRect: CGRect?
         var dateRect: CGRect?
@@ -544,149 +534,7 @@ public final class WatermarkCompositor: @unchecked Sendable {
         )
     }
 
-    // MARK: - 35mm Film Strip & Museum Mat CoreGraphics Helpers
-
-    private func renderFilmStripChrome(geometry: StampAnchorGeometry, preset: BatchEditPreset) -> CIImage? {
-        let w = max(1, Int(geometry.canvasSize.width.rounded()))
-        let h = max(1, Int(geometry.canvasSize.height.rounded()))
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil,
-            width: w,
-            height: h,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return nil
-        }
-
-        ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-
-        let opts = preset.filmStripFrame
-        let imgRect = geometry.imageRect
-        let railH = imgRect.minY
-        let topRailY = imgRect.maxY
-
-        // Subtle crisp gate highlight around the photo window
-        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.08))
-        ctx.setLineWidth(max(1.0, railH * 0.015))
-        ctx.stroke(imgRect.insetBy(dx: -0.5, dy: -0.5))
-
-        // 1. Authentic 35mm sprocket perforations on top & bottom rails
-        if opts.showSprockets {
-            let holeH = max(8.0, railH * 0.44)
-            let holeW = holeH * 0.72
-            let pitch = holeW * 1.95
-            let cornerR = max(2.0, holeW * 0.22)
-
-            let bottomHoleY = railH * 0.14
-            let topHoleY = topRailY + railH - bottomHoleY - holeH
-
-            let totalPitchWidth = geometry.canvasSize.width
-            let count = max(4, Int(floor(totalPitchWidth / pitch)))
-            let startX = (totalPitchWidth - (CGFloat(count - 1) * pitch + holeW)) * 0.5
-
-            for i in 0..<count {
-                let hx = startX + CGFloat(i) * pitch
-                for hy in [bottomHoleY, topHoleY] {
-                    let holeRect = CGRect(x: hx, y: hy, width: holeW, height: holeH)
-                    let path = CGPath(roundedRect: holeRect, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
-                    // Backlit light-table translucent white perforation with crisp recessed rim
-                    ctx.setFillColor(CGColor(srgbRed: 0.94, green: 0.93, blue: 0.90, alpha: 0.96))
-                    ctx.addPath(path)
-                    ctx.fillPath()
-
-                    ctx.setStrokeColor(CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 0.42))
-                    ctx.setLineWidth(max(1.0, holeW * 0.05))
-                    ctx.addPath(path)
-                    ctx.strokePath()
-                }
-            }
-        }
-
-        // 2. Film stock edge rebate imprint & frame counter numbers
-        if opts.showEdgeMarkings {
-            let markColor = ColorHexParser.parse(opts.markingColorHex, fallback: RGBAColor(red: 0.95, green: 0.66, blue: 0.23, alpha: 1.0))
-            let markFontSize = max(8.0, (railH * 0.20).rounded())
-            let font = textRenderer.resolveFont(named: "Menlo-Bold", size: markFontSize)
-
-            let stockLabel = filmRebateName(for: preset.filmFilter)
-            let frameNum = max(1, opts.frameNumber)
-            let topLeftText = "▸  \(frameNum)   \(stockLabel)"
-            let topRightText = "\(frameNum)A  ▸"
-            let topBaselineY = topRailY + railH * 0.10
-
-            drawCoreTextLine(topLeftText, font: font, color: markColor.cgColor, at: CGPoint(x: imgRect.minX + 4, y: topBaselineY), in: ctx)
-
-            let rightAttr = NSAttributedString(string: topRightText, attributes: [
-                NSAttributedString.Key(kCTFontAttributeName as String): font,
-                NSAttributedString.Key(kCTForegroundColorAttributeName as String): markColor.cgColor
-            ])
-            let rightLine = CTLineCreateWithAttributedString(rightAttr)
-            let rightW = CGFloat(CTLineGetTypographicBounds(rightLine, nil, nil, nil))
-            ctx.textMatrix = .identity
-            ctx.textPosition = CGPoint(x: max(imgRect.minX, imgRect.maxX - rightW - 4), y: topBaselineY)
-            CTLineDraw(rightLine, ctx)
-
-            // Bottom subtle frame index when user data stamp is hidden
-            if !preset.showDataStamp {
-                let bottomText = "\(frameNum)   •   \(stockLabel)   •   \(frameNum)A"
-                let botAttr = NSAttributedString(string: bottomText, attributes: [
-                    NSAttributedString.Key(kCTFontAttributeName as String): font,
-                    NSAttributedString.Key(kCTForegroundColorAttributeName as String): markColor.cgColor
-                ])
-                let botLine = CTLineCreateWithAttributedString(botAttr)
-                let botW = CGFloat(CTLineGetTypographicBounds(botLine, nil, nil, nil))
-                let botBaselineY = railH * 0.68
-                ctx.textMatrix = .identity
-                ctx.textPosition = CGPoint(x: (geometry.canvasSize.width - botW) * 0.5, y: botBaselineY)
-                CTLineDraw(botLine, ctx)
-            }
-        }
-
-        guard let cg = ctx.makeImage() else { return nil }
-        return CIImage(cgImage: cg)
-    }
-
-    private func filmRebateName(for filter: FilmStyleFilter) -> String {
-        switch filter {
-        case .none: return "SAFETY FILM 400"
-        case .fujiClassicChrome: return "FUJIFILM CLASSIC CHROME"
-        case .fujiClassicNeg: return "FUJIFILM SUPERIA CLASSIC NEG"
-        case .fujiVelvia: return "FUJICHROME VELVIA 50"
-        case .fujiProvia: return "FUJICHROME PROVIA 100F"
-        case .fujiAstia: return "FUJICHROME ASTIA 100F"
-        case .fujiProNegHi: return "FUJIFILM PRO 400H"
-        case .fujiEterna: return "FUJIFILM ETERNA 500T"
-        case .fujiAcros: return "FUJIFILM NEOPAN ACROS 100"
-        case .fujiNostalgicNeg: return "FUJIFILM NOSTALGIC NEG"
-        case .fujiRealaAce: return "FUJIFILM REALA ACE 100"
-        case .kodakGold200: return "KODAK GOLD 200"
-        case .ultramax400: return "KODAK ULTRAMAX 400"
-        case .portra400: return "KODAK PORTRA 400"
-        case .portra800: return "KODAK PORTRA 800"
-        case .triX400: return "KODAK TRI-X 400"
-        case .ektachromeE100: return "KODAK EKTACHROME E100"
-        case .cinestill800T: return "CINESTILL 800T"
-        case .ilfordHP5: return "ILFORD HP5 PLUS 400"
-        case .caffenol: return "CAFFENOL-C HAND DEVELOPED"
-        }
-    }
-
-    private func drawCoreTextLine(_ text: String, font: CTFont, color: CGColor, at origin: CGPoint, in ctx: CGContext) {
-        let attr = NSAttributedString(string: text, attributes: [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color
-        ])
-        let line = CTLineCreateWithAttributedString(attr)
-        ctx.textMatrix = .identity
-        ctx.textPosition = origin
-        CTLineDraw(line, ctx)
-    }
+    // MARK: - Museum Mat CoreGraphics Helpers
 
     private func renderMuseumMatBevelBase(geometry: StampAnchorGeometry, options: MuseumMatFrameOptions) -> CIImage? {
         let w = max(1, Int(geometry.canvasSize.width.rounded()))

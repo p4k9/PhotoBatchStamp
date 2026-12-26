@@ -441,29 +441,140 @@ struct InspectorView: View {
 
             case .filmStripFrame:
                 if viewModel.showToolHints {
-                    GuideCallout(text: "Authentic 35mm celluloid frame with sprocket holes, auto-incrementing roll numbers, and film-stock edge markings.")
+                    GuideCallout(text: "Real 35mm film scan simulation: Kodak KS-1870 sprocket holes with scanner backlight bloom, celluloid grain, DX barcodes, and physical film gates.")
                 }
 
-                Toggle("Sprocket Perforations", isOn: $viewModel.preset.filmStripFrame.showSprockets)
-                    .font(.system(size: 12))
-                Toggle("Amber Edge Markings", isOn: $viewModel.preset.filmStripFrame.showEdgeMarkings)
-                    .font(.system(size: 12))
+                // Strip Orientation (Auto / Horizontal / Vertical)
+                HStack {
+                    Text("Orientation")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Picker("Orientation", selection: $viewModel.preset.filmStripFrame.orientation) {
+                        ForEach(FilmStripOrientation.allCases, id: \.self) { orient in
+                            Text(orient.displayName).tag(orient)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: 190)
+                }
+
+                // Chemical Film Base Style (auto-sets authentic base & edge-imprint colors)
+                HStack {
+                    Text("Film Base")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Picker(
+                        "Film Base",
+                        selection: Binding(
+                            get: { viewModel.preset.filmStripFrame.baseStyle },
+                            set: { newStyle in
+                                viewModel.preset.filmStripFrame.baseStyle = newStyle
+                                viewModel.preset.filmStripFrame.filmBaseColorHex = newStyle.defaultBaseHex
+                                viewModel.preset.filmStripFrame.markingColorHex = newStyle.defaultMarkingHex
+                            }
+                        )
+                    ) {
+                        ForEach(FilmBaseStyle.allCases, id: \.self) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: 155)
+                }
+
+                // Sprocket Backing (Backlit Light Table vs Dark Flatbed)
+                HStack {
+                    Text("Sprockets")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Picker("Sprocket Backing", selection: $viewModel.preset.filmStripFrame.sprocketBacking) {
+                        ForEach(SprocketBackingStyle.allCases, id: \.self) { backing in
+                            Text(backing.displayName).tag(backing)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: 190)
+                }
+
+                // Camera Gate vs Hand-Filed Darkroom Enlarger Carrier
+                HStack {
+                    Text("Gate Edge")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Picker("Gate Style", selection: $viewModel.preset.filmStripFrame.gateStyle) {
+                        ForEach(FilmGateStyle.allCases, id: \.self) { gate in
+                            Text(gate.displayName).tag(gate)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: 190)
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Toggle("Sprocket Perforations (KS-1870)", isOn: $viewModel.preset.filmStripFrame.showSprockets)
+                    Toggle("Factory Edge Markings", isOn: $viewModel.preset.filmStripFrame.showEdgeMarkings)
+                    Toggle("35mm DX Optical Barcode", isOn: $viewModel.preset.filmStripFrame.showDXBarcode)
+                    Toggle("Adjacent Frame Peek", isOn: $viewModel.preset.filmStripFrame.showNeighborFramePeek)
+                }
+                .font(.system(size: 12))
 
                 Stepper(
                     "Start Frame #\(viewModel.preset.filmStripFrame.frameNumber)",
                     value: $viewModel.preset.filmStripFrame.frameNumber,
-                    in: 1...99
+                    in: 1...36
                 )
                 .font(.system(size: 12))
 
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Custom Edge Stock Label (optional)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    TextField("Auto from Film Look (e.g. KODAK 400TX)", text: $viewModel.preset.filmStripFrame.customStockLabel)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                }
+
                 FluidSlider(
-                    title: "Celluloid Rail Height",
+                    title: "Scanner Backlight Bloom",
+                    hint: "Optical lamp halation glowing around backlit sprocket holes & markings.",
+                    showHint: viewModel.showToolHints,
+                    value: $viewModel.preset.filmStripFrame.backlightBloom,
+                    range: 0.0...1.0,
+                    resetValue: 0.65,
+                    accent: StudioTheme.amberGlow,
+                    format: { String(format: "%.0f%%", $0 * 100) }
+                )
+
+                FluidSlider(
+                    title: "Rebate Grain & Dust",
+                    hint: "Continuous celluloid emulsion grain & fine scanner glass dust.",
+                    showHint: viewModel.showToolHints,
+                    value: $viewModel.preset.filmStripFrame.rebateGrainStrength,
+                    range: 0.0...1.0,
+                    resetValue: 0.55,
+                    accent: StudioTheme.cyanPulse,
+                    format: { String(format: "%.0f%%", $0 * 100) }
+                )
+
+                FluidSlider(
+                    title: "Celluloid Rail Width",
                     value: Binding(
                         get: { Double(viewModel.preset.filmStripFrame.railHeightRatio) },
                         set: { viewModel.preset.filmStripFrame.railHeightRatio = CGFloat($0) }
                     ),
-                    range: 0.08...0.24,
-                    resetValue: 0.145,
+                    range: 0.12...0.28,
+                    resetValue: 0.205,
                     accent: StudioTheme.amberGlow,
                     format: { String(format: "%.1f%%", $0 * 100) }
                 )
@@ -471,7 +582,7 @@ struct InspectorView: View {
                 HStack {
                     ColorPicker("Film Base", selection: filmBaseColorBinding, supportsOpacity: false)
                     Spacer()
-                    TextField("#111113", text: $viewModel.preset.filmStripFrame.filmBaseColorHex)
+                    TextField("#100E0C", text: $viewModel.preset.filmStripFrame.filmBaseColorHex)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption.monospaced())
                         .frame(width: 82)
@@ -479,7 +590,7 @@ struct InspectorView: View {
                 HStack {
                     ColorPicker("Edge Ink", selection: filmMarkingColorBinding, supportsOpacity: false)
                     Spacer()
-                    TextField("#F2A83B", text: $viewModel.preset.filmStripFrame.markingColorHex)
+                    TextField("#F0A43A", text: $viewModel.preset.filmStripFrame.markingColorHex)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption.monospaced())
                         .frame(width: 82)

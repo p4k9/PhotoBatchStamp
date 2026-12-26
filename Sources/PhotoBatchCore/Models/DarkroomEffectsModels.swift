@@ -3,49 +3,192 @@ import Foundation
 
 // MARK: - 35mm Film Strip & Museum Double-Bevel Mat Frame Options
 
-/// Geometry and styling options for `.filmStripFrame` (authentic 35mm celluloid strip with sprockets & edge markings).
+/// Controls whether 35mm sprocket rails run along the top/bottom or left/right of the frame.
+public enum FilmStripOrientation: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    /// Landscape photos get horizontal (top/bottom) rails; portrait photos get vertical (left/right) rails.
+    case auto
+    /// Sprockets along top & bottom edges (classic horizontal 35mm strip).
+    case horizontal
+    /// Sprockets along left & right edges (classic vertical 35mm scan).
+    case vertical
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "Auto"
+        case .horizontal: return "Horizontal"
+        case .vertical: return "Vertical"
+        }
+    }
+
+    public func isVertical(for imageSize: CGSize) -> Bool {
+        switch self {
+        case .auto: return imageSize.height > imageSize.width
+        case .horizontal: return false
+        case .vertical: return true
+        }
+    }
+}
+
+/// Authentic chemical celluloid base & edge-imprint character for 35mm film scans.
+public enum FilmBaseStyle: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    /// C-41 color negative scan: deep warm chocolate-black rebate + glowing amber-gold markings.
+    case c41Negative
+    /// Silver gelatin B&W negative scan: cool graphite-charcoal base + crisp silver-white markings.
+    case bwSilver
+    /// E-6 color reversal slide scan: dense jet obsidian base + luminous emerald-gold markings.
+    case e6Slide
+    /// Vintage aged film scan: dusty espresso-black base + warm faded tangerine markings.
+    case vintageFaded
+
+    public var displayName: String {
+        switch self {
+        case .c41Negative: return "C-41 Color"
+        case .bwSilver: return "B&W Silver"
+        case .e6Slide: return "E-6 Slide"
+        case .vintageFaded: return "Vintage Aged"
+        }
+    }
+
+    public var defaultBaseHex: String {
+        switch self {
+        case .c41Negative: return "#100E0C"
+        case .bwSilver: return "#111214"
+        case .e6Slide: return "#090A0C"
+        case .vintageFaded: return "#1A1613"
+        }
+    }
+
+    public var defaultMarkingHex: String {
+        switch self {
+        case .c41Negative: return "#F0A43A"
+        case .bwSilver: return "#D8D6D0"
+        case .e6Slide: return "#D8C864"
+        case .vintageFaded: return "#E58B42"
+        }
+    }
+}
+
+/// Appearance of the open sprocket holes on the scanner bed.
+public enum SprocketBackingStyle: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    /// Backlit scanner lamp shining through perforations with realistic optical edge halation.
+    case scannerBacklight
+    /// Dark flatbed cover / matte charcoal perforations with subtle physical bevel catchlights.
+    case darkFlatbed
+
+    public var displayName: String {
+        switch self {
+        case .scannerBacklight: return "Light Table"
+        case .darkFlatbed: return "Dark Flatbed"
+        }
+    }
+}
+
+/// Physical edge profile of the camera film gate / darkroom negative carrier.
+public enum FilmGateStyle: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    /// Authentic camera aperture gate with micro-rounded corners and soft emulsion falloff.
+    case cameraGate
+    /// Hand-filed darkroom negative carrier with subtle organic rough black borders.
+    case filedDarkroom
+
+    public var displayName: String {
+        switch self {
+        case .cameraGate: return "Camera Gate"
+        case .filedDarkroom: return "Filed Enlarger"
+        }
+    }
+}
+
+/// Geometry and authentic optical scan options for `.filmStripFrame`.
 public struct FilmStripFrameOptions: Codable, Equatable, Hashable, Sendable {
-    /// Height ratio of the top & bottom celluloid sprocket rails relative to the photo's shorter edge.
+    /// Height/width ratio of the celluloid sprocket rails relative to the photo's shorter edge (real 35mm ≈ `0.215`).
     public var railHeightRatio: CGFloat
-    /// Renders classic rounded-rectangle 35mm sprocket perforations along the celluloid rails.
+    /// Strip rail direction (`auto`, `horizontal`, or `vertical`).
+    public var orientation: FilmStripOrientation
+    /// Authentic chemical film base & rebate imprint palette (`c41Negative`, `bwSilver`, `e6Slide`, `vintageFaded`).
+    public var baseStyle: FilmBaseStyle
+    /// Scanner backing visible through open sprocket perforations (`scannerBacklight` or `darkFlatbed`).
+    public var sprocketBacking: SprocketBackingStyle
+    /// Physical camera film gate edge style (`cameraGate` or `filedDarkroom`).
+    public var gateStyle: FilmGateStyle
+    /// Renders authentic 8-per-frame Kodak KS-1870 35mm sprocket perforations with physical bevels & scanner halation.
     public var showSprockets: Bool
-    /// Renders glowing amber film-stock edge imprint & frame number (`14A`, `KODAK PORTRA 400`, etc.).
+    /// Renders optically bloomed factory film-stock edge imprint & frame counters (`14`, `14A`, `▲`).
     public var showEdgeMarkings: Bool
+    /// Renders authentic optical 35mm DX edge barcode bars between the bottom sprocket holes.
+    public var showDXBarcode: Bool
+    /// Shows subtle darkened slivers of neighboring frames past the inter-frame divider bars.
+    public var showNeighborFramePeek: Bool
+    /// Strength of continuous film grain & microscopic scanner dust across the celluloid rebate (`0.0...1.0`).
+    public var rebateGrainStrength: Double
+    /// Optical scanner backlight halation bleeding softly around backlit sprocket holes & edge markings (`0.0...1.0`).
+    public var backlightBloom: Double
     /// Starting 35mm roll frame counter number (e.g. `14` -> `14A`).
     public var frameNumber: Int
-    /// Celluloid film base color hex (default rich film black `#111113`).
+    /// Optional custom film-stock rebate label overriding the auto-detected film simulation name.
+    public var customStockLabel: String
+    /// Celluloid film base color hex (automatically updated when switching `baseStyle`, still customizable).
     public var filmBaseColorHex: String
-    /// Film edge rebate imprint color hex (default warm amber `#F2A83B`).
+    /// Film edge rebate imprint color hex (automatically updated when switching `baseStyle`, still customizable).
     public var markingColorHex: String
 
     public init(
-        railHeightRatio: CGFloat = 0.145,
+        railHeightRatio: CGFloat = 0.205,
+        orientation: FilmStripOrientation = .auto,
+        baseStyle: FilmBaseStyle = .c41Negative,
+        sprocketBacking: SprocketBackingStyle = .scannerBacklight,
+        gateStyle: FilmGateStyle = .cameraGate,
         showSprockets: Bool = true,
         showEdgeMarkings: Bool = true,
+        showDXBarcode: Bool = true,
+        showNeighborFramePeek: Bool = true,
+        rebateGrainStrength: Double = 0.55,
+        backlightBloom: Double = 0.65,
         frameNumber: Int = 14,
-        filmBaseColorHex: String = "#111113",
-        markingColorHex: String = "#F2A83B"
+        customStockLabel: String = "",
+        filmBaseColorHex: String = "#100E0C",
+        markingColorHex: String = "#F0A43A"
     ) {
         self.railHeightRatio = railHeightRatio
+        self.orientation = orientation
+        self.baseStyle = baseStyle
+        self.sprocketBacking = sprocketBacking
+        self.gateStyle = gateStyle
         self.showSprockets = showSprockets
         self.showEdgeMarkings = showEdgeMarkings
+        self.showDXBarcode = showDXBarcode
+        self.showNeighborFramePeek = showNeighborFramePeek
+        self.rebateGrainStrength = rebateGrainStrength
+        self.backlightBloom = backlightBloom
         self.frameNumber = frameNumber
+        self.customStockLabel = customStockLabel
         self.filmBaseColorHex = filmBaseColorHex
         self.markingColorHex = markingColorHex
     }
 
     private enum CodingKeys: String, CodingKey {
-        case railHeightRatio, showSprockets, showEdgeMarkings, frameNumber, filmBaseColorHex, markingColorHex
+        case railHeightRatio, orientation, baseStyle, sprocketBacking, gateStyle
+        case showSprockets, showEdgeMarkings, showDXBarcode, showNeighborFramePeek
+        case rebateGrainStrength, backlightBloom, frameNumber, customStockLabel
+        case filmBaseColorHex, markingColorHex
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.railHeightRatio = try c.decodeIfPresent(CGFloat.self, forKey: .railHeightRatio) ?? 0.145
+        self.railHeightRatio = try c.decodeIfPresent(CGFloat.self, forKey: .railHeightRatio) ?? 0.205
+        self.orientation = try c.decodeIfPresent(FilmStripOrientation.self, forKey: .orientation) ?? .auto
+        self.baseStyle = try c.decodeIfPresent(FilmBaseStyle.self, forKey: .baseStyle) ?? .c41Negative
+        self.sprocketBacking = try c.decodeIfPresent(SprocketBackingStyle.self, forKey: .sprocketBacking) ?? .scannerBacklight
+        self.gateStyle = try c.decodeIfPresent(FilmGateStyle.self, forKey: .gateStyle) ?? .cameraGate
         self.showSprockets = try c.decodeIfPresent(Bool.self, forKey: .showSprockets) ?? true
         self.showEdgeMarkings = try c.decodeIfPresent(Bool.self, forKey: .showEdgeMarkings) ?? true
+        self.showDXBarcode = try c.decodeIfPresent(Bool.self, forKey: .showDXBarcode) ?? true
+        self.showNeighborFramePeek = try c.decodeIfPresent(Bool.self, forKey: .showNeighborFramePeek) ?? true
+        self.rebateGrainStrength = try c.decodeIfPresent(Double.self, forKey: .rebateGrainStrength) ?? 0.55
+        self.backlightBloom = try c.decodeIfPresent(Double.self, forKey: .backlightBloom) ?? 0.65
         self.frameNumber = try c.decodeIfPresent(Int.self, forKey: .frameNumber) ?? 14
-        self.filmBaseColorHex = try c.decodeIfPresent(String.self, forKey: .filmBaseColorHex) ?? "#111113"
-        self.markingColorHex = try c.decodeIfPresent(String.self, forKey: .markingColorHex) ?? "#F2A83B"
+        self.customStockLabel = try c.decodeIfPresent(String.self, forKey: .customStockLabel) ?? ""
+        self.filmBaseColorHex = try c.decodeIfPresent(String.self, forKey: .filmBaseColorHex) ?? "#100E0C"
+        self.markingColorHex = try c.decodeIfPresent(String.self, forKey: .markingColorHex) ?? "#F0A43A"
     }
 }
 

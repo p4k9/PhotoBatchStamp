@@ -667,25 +667,50 @@ final class WatermarkCompositorTests: XCTestCase {
         var preset = BatchEditPreset.filmStrip35mm
         preset.filmFilter = .portra400
         preset.filmStripFrame.frameNumber = 24
+        preset.filmStripFrame.orientation = .horizontal
+        preset.filmStripFrame.showDXBarcode = true
+        preset.filmStripFrame.showNeighborFramePeek = true
 
         let result = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: preset)
         let rendered = try compositor.renderCGImage(from: result)
 
-        XCTAssertGreaterThan(rendered.height, 600, "35mm Film Strip adds top & bottom celluloid rails")
-        XCTAssertGreaterThan(rendered.width, 900, "35mm Film Strip adds side film rebate")
+        XCTAssertGreaterThan(rendered.height, 600, "Horizontal 35mm Film Strip adds top & bottom celluloid rails")
+        XCTAssertGreaterThan(rendered.width, 900, "Horizontal 35mm Film Strip adds side inter-frame rebates")
 
-        // Corner celluloid base is rich dark black (#111113)
+        // Corner celluloid base is rich dark film black
         let corner = TestImageFactory.samplePixelBottomLeft(in: rendered, x: 2, y: 2)
-        XCTAssertLessThan(corner.r, 40)
-        XCTAssertLessThan(corner.g, 40)
-        XCTAssertLessThan(corner.b, 45)
+        XCTAssertLessThan(corner.r, 50)
+        XCTAssertLessThan(corner.g, 50)
+        XCTAssertLessThan(corner.b, 55)
 
-        // Top rail contains bright sprocket holes (higher luminance than solid black base)
+        // Top rail contains backlit KS-1870 sprocket perforations + bloom + amber edge markings
         let topRailLum = TestImageFactory.averageLuminance(
             of: rendered,
             inBottomLeftRect: CGRect(x: 0, y: result.geometry.imageRect.maxY, width: CGFloat(rendered.width), height: CGFloat(rendered.height) - result.geometry.imageRect.maxY)
         )
-        XCTAssertGreaterThan(topRailLum, 0.14, "Sprocket perforations and amber edge markings should brighten the dark celluloid rail")
+        XCTAssertGreaterThan(topRailLum, 0.14, "Backlit sprocket perforations and markings should brighten the dark celluloid rail")
+
+        // Dark Flatbed backing produces significantly darker sprocket rail luminance than Backlit Light Table
+        var darkFlatbed = preset
+        darkFlatbed.filmStripFrame.sprocketBacking = .darkFlatbed
+        let darkFlatbedResult = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: darkFlatbed)
+        let darkFlatbedCG = try compositor.renderCGImage(from: darkFlatbedResult)
+        let darkFlatbedRailLum = TestImageFactory.averageLuminance(
+            of: darkFlatbedCG,
+            inBottomLeftRect: CGRect(x: 0, y: darkFlatbedResult.geometry.imageRect.maxY, width: CGFloat(darkFlatbedCG.width), height: CGFloat(darkFlatbedCG.height) - darkFlatbedResult.geometry.imageRect.maxY)
+        )
+        XCTAssertLessThan(darkFlatbedRailLum, topRailLum - 0.08, "Dark Flatbed backing should render darker sprocket cutouts than Scanner Backlight")
+
+        // Vertical orientation + Filed Darkroom Gate puts wider sprocket rails on left & right
+        var verticalPreset = preset
+        verticalPreset.filmStripFrame.orientation = .vertical
+        verticalPreset.filmStripFrame.baseStyle = .bwSilver
+        verticalPreset.filmStripFrame.gateStyle = .filedDarkroom
+        let vertResult = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: verticalPreset)
+        let vertCG = try compositor.renderCGImage(from: vertResult)
+        XCTAssertGreaterThan(vertResult.geometry.imageRect.minX, vertResult.geometry.imageRect.minY, "Vertical strip puts wider sprocket rails on left & right")
+        XCTAssertEqual(vertCG.width, Int(vertResult.geometry.canvasSize.width))
+        XCTAssertEqual(vertCG.height, Int(vertResult.geometry.canvasSize.height))
     }
 
     func testMuseumDoubleBevelMatAndRecessedShadow() throws {
