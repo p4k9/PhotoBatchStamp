@@ -128,8 +128,8 @@ struct InspectorView: View {
                 .help("Import preset JSON…")
             }
 
-            HStack(spacing: 8) {
-                Button("Polaroid Classic") {
+            HStack(spacing: 6) {
+                Button("Polaroid") {
                     withAnimation(StudioTheme.quickSpring) {
                         viewModel.applyPreset(.polaroidClassic)
                     }
@@ -138,7 +138,16 @@ struct InspectorView: View {
                 .controlSize(.small)
                 .frame(maxWidth: .infinity)
 
-                Button("Burned-In Optical") {
+                Button("Blur Mat") {
+                    withAnimation(StudioTheme.quickSpring) {
+                        viewModel.applyPreset(.galleryBlurMat)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .frame(maxWidth: .infinity)
+
+                Button("Burned-In") {
                     withAnimation(StudioTheme.quickSpring) {
                         viewModel.applyPreset(.burnedInOptical)
                     }
@@ -205,7 +214,7 @@ struct InspectorView: View {
                                 viewModel.applySavedPreset(saved)
                             } label: {
                                 HStack(spacing: 5) {
-                                    Image(systemName: saved.preset.placement == .borderFrame ? "photo.artframe" : "sparkles")
+                                    Image(systemName: placementIcon(for: saved.preset.placement))
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                     Text(saved.name)
@@ -262,8 +271,8 @@ struct InspectorView: View {
     private var placementCard: some View {
         GlassCard {
             Label(
-                viewModel.preset.placement == .borderFrame ? "Polaroid Frame" : "Optical Burn-In",
-                systemImage: viewModel.preset.placement == .borderFrame ? "photo.artframe" : "sparkles"
+                placementTitle(for: viewModel.preset.placement),
+                systemImage: placementIcon(for: viewModel.preset.placement)
             )
             .font(.system(size: 12.5, weight: .semibold))
 
@@ -307,6 +316,75 @@ struct InspectorView: View {
                     ColorPicker("Border Color", selection: borderColorBinding, supportsOpacity: false)
                     Spacer()
                     TextField("#FFFFFF", text: $viewModel.preset.borderFrame.borderColorHex)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .frame(width: 82)
+                }
+
+            case .blurMatFrame:
+                if viewModel.showToolHints {
+                    GuideCallout(text: "Gallery frame with a crisp outer border, softly blurred photo surround, and thin inner keyline.")
+                }
+
+                Toggle("Square 1:1 Gallery Canvas", isOn: $viewModel.preset.blurMatFrame.squareCanvas)
+                    .font(.system(size: 12))
+
+                FluidSlider(
+                    title: "Outer Mat Margin",
+                    value: Binding(
+                        get: { Double(viewModel.preset.blurMatFrame.outerMarginRatio) },
+                        set: { viewModel.preset.blurMatFrame.outerMarginRatio = CGFloat($0) }
+                    ),
+                    range: 0.0...0.18,
+                    resetValue: 0.08,
+                    accent: StudioTheme.cyanPulse,
+                    format: { String(format: "%.1f%%", $0 * 100) }
+                )
+                FluidSlider(
+                    title: "Blurred Photo Mat",
+                    value: Binding(
+                        get: { Double(viewModel.preset.blurMatFrame.blurBorderRatio) },
+                        set: { viewModel.preset.blurMatFrame.blurBorderRatio = CGFloat($0) }
+                    ),
+                    range: 0.0...0.18,
+                    resetValue: 0.072,
+                    accent: StudioTheme.cyanPulse,
+                    format: { String(format: "%.1f%%", $0 * 100) }
+                )
+                FluidSlider(
+                    title: "Mat Blur Softness",
+                    value: Binding(
+                        get: { Double(viewModel.preset.blurMatFrame.blurRadiusRatio) },
+                        set: { viewModel.preset.blurMatFrame.blurRadiusRatio = CGFloat($0) }
+                    ),
+                    range: 0.0...0.06,
+                    resetValue: 0.022,
+                    accent: StudioTheme.amberGlow,
+                    format: { String(format: "%.1f%%", $0 * 100) }
+                )
+                FluidSlider(
+                    title: "Inner Keyline Width",
+                    value: Binding(
+                        get: { Double(viewModel.preset.blurMatFrame.keylineWidthRatio) },
+                        set: { viewModel.preset.blurMatFrame.keylineWidthRatio = CGFloat($0) }
+                    ),
+                    range: 0.0...0.02,
+                    resetValue: 0.006,
+                    accent: StudioTheme.cyanPulse,
+                    format: { String(format: "%.2f%%", $0 * 100) }
+                )
+                HStack {
+                    ColorPicker("Outer Color", selection: blurOuterColorBinding, supportsOpacity: false)
+                    Spacer()
+                    TextField("#FFFFFF", text: $viewModel.preset.blurMatFrame.outerBorderColorHex)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .frame(width: 82)
+                }
+                HStack {
+                    ColorPicker("Keyline Color", selection: blurKeylineColorBinding, supportsOpacity: false)
+                    Spacer()
+                    TextField("#E6E3DC", text: $viewModel.preset.blurMatFrame.keylineColorHex)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption.monospaced())
                         .frame(width: 82)
@@ -376,78 +454,109 @@ struct InspectorView: View {
 
     private var typographyCard: some View {
         GlassCard {
-            Label("Typography & EXIF", systemImage: "textformat")
-                .font(.system(size: 12.5, weight: .semibold))
-
-            Picker("Font", selection: $viewModel.preset.fontName) {
-                Section("Featured") {
-                    ForEach(viewModel.curatedFonts, id: \.self) { name in
-                        Text(name).tag(name)
-                    }
-                }
-                Section("System Families") {
-                    ForEach(viewModel.allSystemFonts, id: \.self) { family in
-                        Text(family).tag(family)
-                    }
-                }
-            }
-
-            FluidSlider(
-                title: "Font Size",
-                value: Binding(
-                    get: { Double(viewModel.preset.fontSizeRatio) },
-                    set: { viewModel.preset.fontSizeRatio = CGFloat($0) }
-                ),
-                range: 0.014...0.075,
-                resetValue: 0.030,
-                accent: StudioTheme.cyanPulse,
-                format: { String(format: "%.1f%%", $0 * 100) }
-            )
-
-            FluidSlider(
-                title: "EXIF Spacing",
-                value: Binding(
-                    get: { Double(viewModel.preset.exifItemSpacing) },
-                    set: { viewModel.preset.exifItemSpacing = CGFloat($0) }
-                ),
-                range: 0.4...4.0,
-                resetValue: 1.8,
-                accent: StudioTheme.cyanPulse,
-                format: { String(format: "%.1f×", $0) }
-            )
-
-            VStack(alignment: .leading, spacing: 5) {
-                Toggle("Lowercase ISO (iso 3200)", isOn: $viewModel.preset.lowercaseISO)
-                Toggle("Show Shutter Unit (1/400s)", isOn: $viewModel.preset.showShutterUnit)
-                Toggle("Show Camera Model", isOn: $viewModel.preset.showCameraModel)
-                Toggle("Show Focal Length (35mm)", isOn: $viewModel.preset.showFocalLength)
-                Toggle("Show Lens Name", isOn: $viewModel.preset.showLensModel)
-            }
-            .font(.system(size: 12))
-
             HStack {
-                ColorPicker("Text Color", selection: textColorBinding, supportsOpacity: true)
+                Label("Data Stamp & EXIF", systemImage: "textformat")
+                    .font(.system(size: 12.5, weight: .semibold))
                 Spacer()
-                TextField("#000000", text: $viewModel.preset.textColorHex)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption.monospaced())
-                    .frame(width: 82)
+                Toggle("Show", isOn: $viewModel.preset.showDataStamp)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .labelsHidden()
+                    .help(viewModel.preset.showDataStamp ? "Hide data stamp (keep edits & border)" : "Show EXIF & caption data stamp")
             }
 
-            if viewModel.shouldWarnDarkInkOnLightBlend {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .font(.caption2)
-                    Text("Dark ink is faint in \(viewModel.preset.burnedIn.blendMode.rawValue.capitalized) mode.")
-                        .font(.caption2)
+            if !viewModel.preset.showDataStamp {
+                GuideCallout(
+                    text: "Data stamp is hidden — your darkroom edits, film look, and border frame are applied cleanly with no text overlay.",
+                    accent: StudioTheme.amberGlow
+                )
+            } else {
+                HStack {
+                    Text("Alignment")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Light Ink") {
-                        viewModel.preset.textColorHex = "#FFF4E0"
+                    FluidSegmentedSwitch(
+                        options: [
+                            (StampAlignment.left, "Left", "text.alignleft"),
+                            (StampAlignment.center, "Center", "text.aligncenter"),
+                            (StampAlignment.right, "Right", "text.alignright")
+                        ],
+                        selection: $viewModel.preset.stampAlignment,
+                        accent: StudioTheme.cyanPulse
+                    )
+                }
+
+                Picker("Font", selection: $viewModel.preset.fontName) {
+                    Section("Featured") {
+                        ForEach(viewModel.curatedFonts, id: \.self) { name in
+                            Text(name).tag(name)
+                        }
                     }
-                    .buttonStyle(.link)
-                    .controlSize(.small)
+                    Section("System Families") {
+                        ForEach(viewModel.allSystemFonts, id: \.self) { family in
+                            Text(family).tag(family)
+                        }
+                    }
+                }
+
+                FluidSlider(
+                    title: "Font Size",
+                    value: Binding(
+                        get: { Double(viewModel.preset.fontSizeRatio) },
+                        set: { viewModel.preset.fontSizeRatio = CGFloat($0) }
+                    ),
+                    range: 0.014...0.075,
+                    resetValue: 0.030,
+                    accent: StudioTheme.cyanPulse,
+                    format: { String(format: "%.1f%%", $0 * 100) }
+                )
+
+                FluidSlider(
+                    title: "EXIF Spacing",
+                    value: Binding(
+                        get: { Double(viewModel.preset.exifItemSpacing) },
+                        set: { viewModel.preset.exifItemSpacing = CGFloat($0) }
+                    ),
+                    range: 0.4...4.0,
+                    resetValue: 1.8,
+                    accent: StudioTheme.cyanPulse,
+                    format: { String(format: "%.1f×", $0) }
+                )
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Toggle("Lowercase ISO (iso 3200)", isOn: $viewModel.preset.lowercaseISO)
+                    Toggle("Show Shutter Unit (1/400s)", isOn: $viewModel.preset.showShutterUnit)
+                    Toggle("Show Camera Model", isOn: $viewModel.preset.showCameraModel)
+                    Toggle("Show Focal Length (35mm)", isOn: $viewModel.preset.showFocalLength)
+                    Toggle("Show Lens Name", isOn: $viewModel.preset.showLensModel)
+                }
+                .font(.system(size: 12))
+
+                HStack {
+                    ColorPicker("Text Color", selection: textColorBinding, supportsOpacity: true)
+                    Spacer()
+                    TextField("#000000", text: $viewModel.preset.textColorHex)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .frame(width: 82)
+                }
+
+                if viewModel.shouldWarnDarkInkOnLightBlend {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .font(.caption2)
+                        Text("Dark ink is faint in \(viewModel.preset.burnedIn.blendMode.rawValue.capitalized) mode.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Light Ink") {
+                            viewModel.preset.textColorHex = "#FFF4E0"
+                        }
+                        .buttonStyle(.link)
+                        .controlSize(.small)
+                    }
                 }
             }
         }
@@ -455,98 +564,125 @@ struct InspectorView: View {
 
     // MARK: - Captions & EXIF Date Card
 
+    @ViewBuilder
     private var captionsCard: some View {
-        GlassCard {
-            Label("Caption & Date Line", systemImage: "text.alignleft")
-                .font(.system(size: 12.5, weight: .semibold))
+        if viewModel.preset.showDataStamp {
+            GlassCard {
+                Label("Caption & Date Line", systemImage: "text.alignleft")
+                    .font(.system(size: 12.5, weight: .semibold))
 
-            // Visual schematic of the single bottom line
-            HStack {
-                Text(viewModel.preset.captionText?.isEmpty == false ? "Caption" : "Left")
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(viewModel.preset.captionText?.isEmpty == false ? Color.primary : Color.secondary.opacity(0.5))
-                Spacer()
-                Text(viewModel.preset.showCaptureDate ? "Date" : "·")
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(viewModel.preset.showCaptureDate ? StudioTheme.amberGlow : Color.secondary.opacity(0.5))
-                Spacer()
-                Text("EXIF Data")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.primary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                // Visual schematic of the single bottom line reflecting alignment
+                stampLineSchematic
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Batch Caption (left)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                TextField("e.g. Saigon 2026", text: globalCaptionBinding)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            if let selected = viewModel.selectedItem {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Override for \(selected.filename)")
+                    Text("Batch Caption")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    TextField(
-                        "Uses batch caption when empty",
-                        text: Binding(
-                            get: { selected.perPhotoCaption },
-                            set: { viewModel.setSelectedPhotoCaption($0) }
-                        )
-                    )
-                    .textFieldStyle(.roundedBorder)
+                    TextField("e.g. Saigon 2026", text: globalCaptionBinding)
+                        .textFieldStyle(.roundedBorder)
                 }
-            }
 
-            Toggle("Add EXIF Date (center)", isOn: $viewModel.preset.showCaptureDate)
-                .font(.system(size: 12))
-
-            if viewModel.preset.showCaptureDate {
-                Picker("Date Format", selection: $viewModel.preset.dateFormatStyle) {
-                    ForEach(StampDateFormat.allCases, id: \.self) { style in
-                        Text(style.displayName).tag(style)
+                if let selected = viewModel.selectedItem {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Override for \(selected.filename)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        TextField(
+                            "Uses batch caption when empty",
+                            text: Binding(
+                                get: { selected.perPhotoCaption },
+                                set: { viewModel.setSelectedPhotoCaption($0) }
+                            )
+                        )
+                        .textFieldStyle(.roundedBorder)
                     }
                 }
 
-                DatePicker(
-                    "Stamp Date",
-                    selection: Binding(
-                        get: { viewModel.selectedPhotoPickerDate },
-                        set: { viewModel.setSelectedPhotoDateOverride($0) }
-                    ),
-                    displayedComponents: [.date]
-                )
-                .datePickerStyle(.compact)
+                Toggle("Add EXIF Date", isOn: $viewModel.preset.showCaptureDate)
+                    .font(.system(size: 12))
 
-                HStack {
-                    if viewModel.selectedPhotoHasDateOverride {
-                        Text("Custom date active")
-                            .font(.caption2)
-                            .foregroundStyle(StudioTheme.amberGlow)
-                        Spacer()
-                        Button("Use EXIF Date") {
-                            viewModel.clearSelectedPhotoDateOverride()
+                if viewModel.preset.showCaptureDate {
+                    Picker("Date Format", selection: $viewModel.preset.dateFormatStyle) {
+                        ForEach(StampDateFormat.allCases, id: \.self) { style in
+                            Text(style.displayName).tag(style)
                         }
-                        .buttonStyle(.link)
-                        .controlSize(.small)
-                    } else if let dateSummary = viewModel.selectedExifDateSummary {
-                        Text("EXIF date: \(dateSummary)")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
-                    } else if viewModel.selectedItem != nil {
-                        Text("No EXIF date — pick a date above to stamp.")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                    }
+
+                    DatePicker(
+                        "Stamp Date",
+                        selection: Binding(
+                            get: { viewModel.selectedPhotoPickerDate },
+                            set: { viewModel.setSelectedPhotoDateOverride($0) }
+                        ),
+                        displayedComponents: [.date]
+                    )
+                    .datePickerStyle(.compact)
+
+                    HStack {
+                        if viewModel.selectedPhotoHasDateOverride {
+                            Text("Custom date active")
+                                .font(.caption2)
+                                .foregroundStyle(StudioTheme.amberGlow)
+                            Spacer()
+                            Button("Use EXIF Date") {
+                                viewModel.clearSelectedPhotoDateOverride()
+                            }
+                            .buttonStyle(.link)
+                            .controlSize(.small)
+                        } else if let dateSummary = viewModel.selectedExifDateSummary {
+                            Text("EXIF date: \(dateSummary)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        } else if viewModel.selectedItem != nil {
+                            Text("No EXIF date — pick a date above to stamp.")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                 }
             }
         }
+    }
+
+    private var stampLineSchematic: some View {
+        let hasCap = viewModel.preset.captionText?.isEmpty == false
+        let hasDate = viewModel.preset.showCaptureDate
+        return HStack(spacing: 8) {
+            if viewModel.preset.stampAlignment == .right {
+                Spacer(minLength: 4)
+            }
+            if viewModel.preset.stampAlignment == .center && !hasCap && !hasDate {
+                Spacer(minLength: 4)
+                Text("EXIF Data")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 4)
+            } else {
+                if hasCap || viewModel.preset.stampAlignment == .center {
+                    Text(hasCap ? "Caption" : "Left")
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(hasCap ? Color.primary : Color.secondary.opacity(0.45))
+                }
+                if viewModel.preset.stampAlignment == .center { Spacer(minLength: 4) }
+                if hasDate || viewModel.preset.stampAlignment == .center {
+                    Text(hasDate ? "Date" : "·")
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(hasDate ? StudioTheme.amberGlow : Color.secondary.opacity(0.45))
+                }
+                if viewModel.preset.stampAlignment == .center { Spacer(minLength: 4) }
+                Text("EXIF Data")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
+            }
+            if viewModel.preset.stampAlignment == .left {
+                Spacer(minLength: 4)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
     }
 
     // MARK: - Export Card
@@ -687,6 +823,36 @@ struct InspectorView: View {
             get: { viewModel.color(from: viewModel.preset.borderFrame.borderColorHex, fallback: .white) },
             set: { viewModel.preset.borderFrame.borderColorHex = viewModel.hexString(from: $0, includeAlpha: false) }
         )
+    }
+
+    private var blurOuterColorBinding: Binding<Color> {
+        Binding(
+            get: { viewModel.color(from: viewModel.preset.blurMatFrame.outerBorderColorHex, fallback: .white) },
+            set: { viewModel.preset.blurMatFrame.outerBorderColorHex = viewModel.hexString(from: $0, includeAlpha: false) }
+        )
+    }
+
+    private var blurKeylineColorBinding: Binding<Color> {
+        Binding(
+            get: { viewModel.color(from: viewModel.preset.blurMatFrame.keylineColorHex, fallback: RGBAColor(red: 0.90, green: 0.89, blue: 0.86, alpha: 1.0)) },
+            set: { viewModel.preset.blurMatFrame.keylineColorHex = viewModel.hexString(from: $0, includeAlpha: false) }
+        )
+    }
+
+    private func placementTitle(for placement: StampPlacement) -> String {
+        switch placement {
+        case .borderFrame: return "Polaroid Frame"
+        case .blurMatFrame: return "Blur Mat Frame"
+        case .burnedIn: return "Optical Burn-In"
+        }
+    }
+
+    private func placementIcon(for placement: StampPlacement) -> String {
+        switch placement {
+        case .borderFrame: return "photo.artframe"
+        case .blurMatFrame: return "rectangle.inset.filled"
+        case .burnedIn: return "sparkles"
+        }
     }
 
     private var matColorBinding: Binding<Color> {

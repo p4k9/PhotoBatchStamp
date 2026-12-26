@@ -530,4 +530,121 @@ final class WatermarkCompositorTests: XCTestCase {
             }
         }
     }
+
+    func testBlurMatFrameProducesSquareOuterMatBlurredSurroundAndKeyline() throws {
+        let source = TestImageFactory.makeSolidImage(width: 600, height: 400, red: 0.22, green: 0.34, blue: 0.48)
+        let preset = BatchEditPreset.galleryBlurMat
+
+        let result = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: preset)
+        let rendered = try compositor.renderCGImage(from: result)
+
+        // Square 1:1 gallery canvas by default
+        XCTAssertEqual(rendered.width, rendered.height, "Square canvas should output a 1:1 gallery frame")
+        XCTAssertGreaterThan(rendered.width, 600)
+        XCTAssertNil(result.stampDrawnRect, "galleryBlurMat defaults to hidden data stamp")
+        let matRect = try XCTUnwrap(result.geometry.blurMatRect)
+        XCTAssertTrue(matRect.contains(result.geometry.imageRect))
+        XCTAssertGreaterThan(matRect.width, result.geometry.imageRect.width)
+
+        // Outer corner is crisp white
+        let corner = TestImageFactory.samplePixelBottomLeft(in: rendered, x: 4, y: 4)
+        XCTAssertGreaterThanOrEqual(corner.r, 250)
+        XCTAssertGreaterThanOrEqual(corner.g, 250)
+        XCTAssertGreaterThanOrEqual(corner.b, 250)
+
+        // Blurred photo mat surround carries the photo's blue-slate hue (not white!)
+        let matSampleX = Int(matRect.minX + 6)
+        let matSampleY = Int(matRect.midY)
+        let matPixel = TestImageFactory.samplePixelBottomLeft(in: rendered, x: matSampleX, y: matSampleY)
+        XCTAssertGreaterThan(matPixel.b, matPixel.r, "Blurred photo mat should carry the photo's color")
+        XCTAssertLessThan(matPixel.r, 140)
+
+        // Inner keyline sits immediately outside imageRect with warm off-white color (#E6E3DC)
+        let keylineX = Int(result.geometry.imageRect.minX - 2)
+        let keylineY = Int(result.geometry.imageRect.midY)
+        let keylinePx = TestImageFactory.samplePixelBottomLeft(in: rendered, x: keylineX, y: keylineY)
+        XCTAssertGreaterThan(keylinePx.r, 200, "Inner keyline should be bright off-white separating sharp photo from blurred mat")
+
+        // Follow-aspect mode produces a non-square landscape output
+        var nonSquare = preset
+        nonSquare.blurMatFrame.squareCanvas = false
+        let landscapeResult = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: nonSquare)
+        XCTAssertGreaterThan(landscapeResult.geometry.canvasSize.width, landscapeResult.geometry.canvasSize.height)
+    }
+
+    func testStampAlignmentLeftCenterAndRight() throws {
+        let source = TestImageFactory.makeSolidImage(width: 900, height: 600, red: 0.2, green: 0.25, blue: 0.3)
+
+        var leftPreset = BatchEditPreset.polaroidClassic
+        leftPreset.stampAlignment = .left
+        let leftResult = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: leftPreset)
+        let leftExif = try XCTUnwrap(leftResult.exifDrawnRect)
+
+        var centerPreset = BatchEditPreset.polaroidClassic
+        centerPreset.stampAlignment = .center
+        let centerResult = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: centerPreset)
+        let centerExif = try XCTUnwrap(centerResult.exifDrawnRect)
+
+        var rightPreset = BatchEditPreset.polaroidClassic
+        rightPreset.stampAlignment = .right
+        let rightResult = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: rightPreset)
+        let rightExif = try XCTUnwrap(rightResult.exifDrawnRect)
+
+        XCTAssertEqual(leftExif.minX, leftResult.geometry.anchorBandRect.minX, accuracy: 2.0, "Left alignment should anchor flush left")
+        XCTAssertEqual(centerExif.midX, centerResult.geometry.anchorPoint.x, accuracy: 2.0, "Center alignment should anchor on horizontal midpoint")
+        XCTAssertEqual(rightExif.maxX, rightResult.geometry.anchorBandRect.maxX, accuracy: 2.0, "Right alignment should anchor flush right")
+        XCTAssertLessThan(leftExif.minX, centerExif.minX)
+        XCTAssertLessThan(centerExif.minX, rightExif.minX)
+
+        // Also verify alignment works inside Blur Mat Frame when data stamp is enabled
+        var blurRight = BatchEditPreset.galleryBlurMat
+        blurRight.showDataStamp = true
+        blurRight.stampAlignment = .right
+        let blurRightResult = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: blurRight)
+        let blurRightRect = try XCTUnwrap(blurRightResult.exifDrawnRect)
+        XCTAssertEqual(blurRightRect.maxX, blurRightResult.geometry.anchorBandRect.maxX, accuracy: 2.0)
+    }
+
+    func testHideDataStampKeepsEditsAndBordersWithoutDrawingText() throws {
+        let source = TestImageFactory.makeSolidImage(width: 600, height: 400, red: 0.25, green: 0.35, blue: 0.45)
+
+        // 1. Polaroid border with hidden data stamp: white chin stays 100% pure white while exposure edit applies
+        var polaroidHidden = BatchEditPreset.polaroidClassic
+        polaroidHidden.showDataStamp = false
+        polaroidHidden.captionText = "Should Not Appear"
+        polaroidHidden.showCaptureDate = true
+        polaroidHidden.tonalAdjustments.exposureEV = 0.8
+
+        let polaroidResult = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: polaroidHidden)
+        XCTAssertNil(polaroidResult.stampDrawnRect)
+        XCTAssertTrue(polaroidResult.renderedExifItems.isEmpty)
+        XCTAssertNil(polaroidResult.renderedCaption)
+        XCTAssertNil(polaroidResult.renderedDate)
+
+        let renderedPolaroid = try compositor.renderCGImage(from: polaroidResult)
+        let chinLum = TestImageFactory.averageLuminance(
+            of: renderedPolaroid,
+            inBottomLeftRect: polaroidResult.geometry.anchorBandRect
+        )
+        XCTAssertGreaterThan(chinLum, 0.995, "Hidden data stamp should leave Polaroid chin completely blank white")
+
+        // Verify tonal edit was still applied to the photo area
+        let photoLum = TestImageFactory.averageLuminance(
+            of: renderedPolaroid,
+            inBottomLeftRect: polaroidResult.geometry.imageRect.insetBy(dx: 40, dy: 40)
+        )
+        let originalLum = TestImageFactory.averageLuminance(
+            of: source,
+            inBottomLeftRect: CGRect(x: 40, y: 40, width: 520, height: 320)
+        )
+        XCTAssertGreaterThan(photoLum, originalLum + 0.08, "Photo tonal edits must still apply when data stamp is hidden")
+
+        // 2. Burned-in with hidden data stamp and neutral edits leaves pixels untouched
+        var burnedHidden = BatchEditPreset.burnedInOptical
+        burnedHidden.showDataStamp = false
+        let burnedResult = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: burnedHidden)
+        XCTAssertNil(burnedResult.stampDrawnRect)
+        let renderedBurned = try compositor.renderCGImage(from: burnedResult)
+        XCTAssertEqual(TestImageFactory.countDifferingPixels(between: source, and: renderedBurned), 0)
+    }
 }

@@ -357,7 +357,7 @@ final class PhotoBatchViewModel {
     }
 
     var shouldWarnDarkInkOnLightBlend: Bool {
-        guard preset.placement == .burnedIn else { return false }
+        guard preset.showDataStamp, preset.placement == .burnedIn else { return false }
         let mode = preset.burnedIn.blendMode
         guard mode == .screen || mode == .addition else { return false }
         let color = ColorHexParser.parse(preset.textColorHex, fallback: .charcoal)

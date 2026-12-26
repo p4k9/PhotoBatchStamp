@@ -40,17 +40,28 @@ final class BatchEditPresetTests: XCTestCase {
             showFocalLength: true,
             showLensModel: true,
             textColorHex: "#F0E6D2CC",
+            showDataStamp: false,
+            stampAlignment: .right,
             captionText: "Saigon Morning",
             showCaptureDate: true,
             customDateOverride: ExifReader.parseExifDateString("2026:12:22 12:00:00"),
             dateFormatStyle: .slashMDY,
-            placement: .burnedIn,
+            placement: .blurMatFrame,
             borderFrame: BorderFrameOptions(
                 sideBorderRatio: 0.03,
                 topBorderRatio: 0.03,
                 bottomBorderRatio: 0.14,
                 borderColorHex: "#FAF8F5",
                 anchorVerticalBias: 0.05
+            ),
+            blurMatFrame: BlurMatFrameOptions(
+                squareCanvas: true,
+                outerMarginRatio: 0.08,
+                blurBorderRatio: 0.072,
+                blurRadiusRatio: 0.022,
+                keylineWidthRatio: 0.006,
+                outerBorderColorHex: "#FFFFFF",
+                keylineColorHex: "#E6E3DC"
             ),
             burnedIn: BurnedInOptions(
                 blendMode: .addition,
@@ -138,6 +149,12 @@ final class BatchEditPresetTests: XCTestCase {
         XCTAssertEqual(BatchEditPreset.burnedInOptical.placement, .burnedIn)
         XCTAssertEqual(BatchEditPreset.burnedInOptical.burnedIn.blendMode, .auto)
         XCTAssertGreaterThan(BatchEditPreset.burnedInOptical.burnedIn.glowOpacity, 0)
+
+        XCTAssertTrue(BatchEditPreset().showDataStamp)
+        XCTAssertEqual(BatchEditPreset().stampAlignment, .center)
+        XCTAssertEqual(BatchEditPreset.galleryBlurMat.placement, .blurMatFrame)
+        XCTAssertFalse(BatchEditPreset.galleryBlurMat.showDataStamp)
+        XCTAssertTrue(BatchEditPreset.galleryBlurMat.blurMatFrame.squareCanvas)
     }
 
     func testNormalizedCropRectClampingAndCoordinateConversion() {
@@ -214,5 +231,12 @@ final class BatchEditPresetTests: XCTestCase {
         XCTAssertEqual(decodedTonal.clarity, 0.0, accuracy: 1e-6)
         XCTAssertEqual(decodedTonal.sharpness, 0.0, accuracy: 1e-6)
         XCTAssertFalse(decodedTonal.autoEnhance)
+
+        // Legacy preset JSON missing showDataStamp, stampAlignment, and blurMatFrame decodes safely
+        let legacyPresetJSON = Data(#"{"fontName":"Menlo-Regular","placement":"borderFrame"}"#.utf8)
+        let decodedPreset = try JSONDecoder().decode(BatchEditPreset.self, from: legacyPresetJSON)
+        XCTAssertTrue(decodedPreset.showDataStamp)
+        XCTAssertEqual(decodedPreset.stampAlignment, .center)
+        XCTAssertTrue(decodedPreset.blurMatFrame.squareCanvas)
     }
 }

@@ -5,8 +5,25 @@ import Foundation
 public enum StampPlacement: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
     /// Polaroid-style frame with thin top/side margins and a thicker bottom chin holding the stamp.
     case borderFrame
-    /// Full-bleed image with the stamp optically burned into the bottom-center region.
+    /// Gallery frame with an outer white mat, softly blurred photo mat, crisp inner keyline, and optional bottom stamp.
+    case blurMatFrame
+    /// Full-bleed image with the stamp optically burned into the bottom region.
     case burnedIn
+}
+
+/// Horizontal alignment of the bottom data stamp line.
+public enum StampAlignment: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case left
+    case center
+    case right
+
+    public var displayName: String {
+        switch self {
+        case .left: return "Left"
+        case .center: return "Center"
+        case .right: return "Right"
+        }
+    }
 }
 
 /// CoreImage optical blend mode used for `.burnedIn` stamps.
@@ -275,6 +292,42 @@ public struct BorderFrameOptions: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Geometry and color parameters for `.blurMatFrame` gallery framing (outer white mat + blurred photo mat + crisp keyline).
+public struct BlurMatFrameOptions: Codable, Equatable, Hashable, Sendable {
+    /// When `true`, expands the outer mat into a balanced 1:1 square gallery canvas.
+    public var squareCanvas: Bool
+    /// Minimum outer white border margin ratio relative to the photo's shorter edge.
+    public var outerMarginRatio: CGFloat
+    /// Width of the softly blurred photo mat band around all 4 sides (relative to photo's shorter edge).
+    public var blurBorderRatio: CGFloat
+    /// Gaussian blur softness radius ratio relative to the photo's shorter edge.
+    public var blurRadiusRatio: CGFloat
+    /// Crisp inner keyline stroke thickness ratio relative to the photo's shorter edge (`0` hides keyline).
+    public var keylineWidthRatio: CGFloat
+    /// Outer gallery mat fill color as hex (`#RRGGBB`).
+    public var outerBorderColorHex: String
+    /// Crisp inner keyline color as hex (`#RRGGBB`).
+    public var keylineColorHex: String
+
+    public init(
+        squareCanvas: Bool = true,
+        outerMarginRatio: CGFloat = 0.08,
+        blurBorderRatio: CGFloat = 0.072,
+        blurRadiusRatio: CGFloat = 0.022,
+        keylineWidthRatio: CGFloat = 0.006,
+        outerBorderColorHex: String = "#FFFFFF",
+        keylineColorHex: String = "#E6E3DC"
+    ) {
+        self.squareCanvas = squareCanvas
+        self.outerMarginRatio = outerMarginRatio
+        self.blurBorderRatio = blurBorderRatio
+        self.blurRadiusRatio = blurRadiusRatio
+        self.keylineWidthRatio = keylineWidthRatio
+        self.outerBorderColorHex = outerBorderColorHex
+        self.keylineColorHex = keylineColorHex
+    }
+}
+
 /// Optical compositing parameters for full-bleed `.burnedIn` stamps.
 public struct BurnedInOptions: Codable, Equatable, Hashable, Sendable {
     /// Optical blend mode (`.screen`, `.addition`, `.multiply`, or `.auto`).
@@ -342,19 +395,25 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
     /// Stamp text color in hex (`#RRGGBB` or `#RRGGBBAA`).
     public var textColorHex: String
 
-    // MARK: - Caption, Date & Placement
-    /// Optional caption displayed on the left of the single bottom stamp line.
+    // MARK: - Caption, Date, Visibility, Alignment & Placement
+    /// When `false`, hides the entire text/EXIF/caption/date stamp while still applying edits and borders.
+    public var showDataStamp: Bool
+    /// Horizontal alignment for the data stamp (`left`, `center` default, or `right`).
+    public var stampAlignment: StampAlignment
+    /// Optional caption displayed on the single bottom stamp line.
     public var captionText: String?
-    /// When `true`, renders the EXIF capture date (or `customDateOverride`) in the center between caption and photo data.
+    /// When `true`, renders the EXIF capture date (or `customDateOverride`) on the stamp line.
     public var showCaptureDate: Bool
     /// Optional custom date overriding EXIF capture date (stored in UTC calendar coordinates).
     public var customDateOverride: Date?
     /// Display format used when `showCaptureDate` is enabled.
     public var dateFormatStyle: StampDateFormat
-    /// Placement strategy: Polaroid-style `.borderFrame` or full-bleed `.burnedIn`.
+    /// Placement strategy: Polaroid `.borderFrame`, gallery `.blurMatFrame`, or full-bleed `.burnedIn`.
     public var placement: StampPlacement
     /// Options applied when `placement == .borderFrame`.
     public var borderFrame: BorderFrameOptions
+    /// Options applied when `placement == .blurMatFrame`.
+    public var blurMatFrame: BlurMatFrameOptions
     /// Options applied when `placement == .burnedIn`.
     public var burnedIn: BurnedInOptions
 
@@ -374,12 +433,15 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         showFocalLength: Bool = false,
         showLensModel: Bool = false,
         textColorHex: String = "#000000",
+        showDataStamp: Bool = true,
+        stampAlignment: StampAlignment = .center,
         captionText: String? = nil,
         showCaptureDate: Bool = false,
         customDateOverride: Date? = nil,
         dateFormatStyle: StampDateFormat = .isoDate,
         placement: StampPlacement = .borderFrame,
         borderFrame: BorderFrameOptions = BorderFrameOptions(),
+        blurMatFrame: BlurMatFrameOptions = BlurMatFrameOptions(),
         burnedIn: BurnedInOptions = BurnedInOptions()
     ) {
         self.rotation = rotation
@@ -397,13 +459,54 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         self.showFocalLength = showFocalLength
         self.showLensModel = showLensModel
         self.textColorHex = textColorHex
+        self.showDataStamp = showDataStamp
+        self.stampAlignment = stampAlignment
         self.captionText = captionText
         self.showCaptureDate = showCaptureDate
         self.customDateOverride = customDateOverride
         self.dateFormatStyle = dateFormatStyle
         self.placement = placement
         self.borderFrame = borderFrame
+        self.blurMatFrame = blurMatFrame
         self.burnedIn = burnedIn
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case rotation, crop, tonalAdjustments, filmFilter, filmFilterIntensity, filmGrainAmount
+        case fontName, fontSizeRatio, exifItemSpacing, lowercaseISO, showShutterUnit
+        case showCameraModel, showFocalLength, showLensModel, textColorHex
+        case showDataStamp, stampAlignment
+        case captionText, showCaptureDate, customDateOverride, dateFormatStyle
+        case placement, borderFrame, blurMatFrame, burnedIn
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.rotation = try c.decodeIfPresent(RotationDelta.self, forKey: .rotation) ?? .zero
+        self.crop = try c.decodeIfPresent(NormalizedCropRect.self, forKey: .crop)
+        self.tonalAdjustments = try c.decodeIfPresent(TonalAdjustments.self, forKey: .tonalAdjustments) ?? .neutral
+        self.filmFilter = try c.decodeIfPresent(FilmStyleFilter.self, forKey: .filmFilter) ?? .none
+        self.filmFilterIntensity = try c.decodeIfPresent(Double.self, forKey: .filmFilterIntensity) ?? 1.0
+        self.filmGrainAmount = try c.decodeIfPresent(Double.self, forKey: .filmGrainAmount)
+        self.fontName = try c.decodeIfPresent(String.self, forKey: .fontName) ?? "Menlo-Regular"
+        self.fontSizeRatio = try c.decodeIfPresent(CGFloat.self, forKey: .fontSizeRatio) ?? 0.030
+        self.exifItemSpacing = try c.decodeIfPresent(CGFloat.self, forKey: .exifItemSpacing) ?? 1.8
+        self.lowercaseISO = try c.decodeIfPresent(Bool.self, forKey: .lowercaseISO) ?? false
+        self.showShutterUnit = try c.decodeIfPresent(Bool.self, forKey: .showShutterUnit) ?? false
+        self.showCameraModel = try c.decodeIfPresent(Bool.self, forKey: .showCameraModel) ?? false
+        self.showFocalLength = try c.decodeIfPresent(Bool.self, forKey: .showFocalLength) ?? false
+        self.showLensModel = try c.decodeIfPresent(Bool.self, forKey: .showLensModel) ?? false
+        self.textColorHex = try c.decodeIfPresent(String.self, forKey: .textColorHex) ?? "#000000"
+        self.showDataStamp = try c.decodeIfPresent(Bool.self, forKey: .showDataStamp) ?? true
+        self.stampAlignment = try c.decodeIfPresent(StampAlignment.self, forKey: .stampAlignment) ?? .center
+        self.captionText = try c.decodeIfPresent(String.self, forKey: .captionText)
+        self.showCaptureDate = try c.decodeIfPresent(Bool.self, forKey: .showCaptureDate) ?? false
+        self.customDateOverride = try c.decodeIfPresent(Date.self, forKey: .customDateOverride)
+        self.dateFormatStyle = try c.decodeIfPresent(StampDateFormat.self, forKey: .dateFormatStyle) ?? .isoDate
+        self.placement = try c.decodeIfPresent(StampPlacement.self, forKey: .placement) ?? .borderFrame
+        self.borderFrame = try c.decodeIfPresent(BorderFrameOptions.self, forKey: .borderFrame) ?? BorderFrameOptions()
+        self.blurMatFrame = try c.decodeIfPresent(BlurMatFrameOptions.self, forKey: .blurMatFrame) ?? BlurMatFrameOptions()
+        self.burnedIn = try c.decodeIfPresent(BurnedInOptions.self, forKey: .burnedIn) ?? BurnedInOptions()
     }
 
     /// Classic Polaroid-style preset with thin sides, thicker chin, Menlo-Regular, uppercase ISO, and black ink text.
@@ -429,6 +532,38 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
             bottomBorderRatio: 0.125,
             borderColorHex: "#FFFFFF",
             anchorVerticalBias: 0.0
+        ),
+        burnedIn: BurnedInOptions()
+    )
+
+    /// Gallery Blur Mat preset: crisp white 1:1 outer border, softly blurred photo mat, thin off-white keyline, and clean stamp-free presentation.
+    public static let galleryBlurMat = BatchEditPreset(
+        rotation: .zero,
+        crop: nil,
+        tonalAdjustments: .neutral,
+        filmFilter: .none,
+        filmFilterIntensity: 1.0,
+        fontName: "Menlo-Regular",
+        fontSizeRatio: 0.028,
+        exifItemSpacing: 1.8,
+        lowercaseISO: false,
+        showShutterUnit: false,
+        textColorHex: "#000000",
+        showDataStamp: false,
+        stampAlignment: .center,
+        captionText: nil,
+        showCaptureDate: false,
+        dateFormatStyle: .isoDate,
+        placement: .blurMatFrame,
+        borderFrame: BorderFrameOptions(),
+        blurMatFrame: BlurMatFrameOptions(
+            squareCanvas: true,
+            outerMarginRatio: 0.08,
+            blurBorderRatio: 0.072,
+            blurRadiusRatio: 0.022,
+            keylineWidthRatio: 0.006,
+            outerBorderColorHex: "#FFFFFF",
+            keylineColorHex: "#E6E3DC"
         ),
         burnedIn: BurnedInOptions()
     )

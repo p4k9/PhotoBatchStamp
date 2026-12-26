@@ -7,11 +7,13 @@ import Foundation
 public struct StampAnchorGeometry: Equatable, Sendable {
     /// Final output canvas dimensions in pixels.
     public let canvasSize: CGSize
-    /// Rect occupied by the source photo inside the output canvas.
+    /// Rect occupied by the crisp source photo inside the output canvas.
     public let imageRect: CGRect
-    /// Shared bottom-center anchor point around which the stamp block is centered.
+    /// Rect occupied by the softly blurred photo mat for `.blurMatFrame` (or `nil` for other placements).
+    public let blurMatRect: CGRect?
+    /// Shared bottom-center anchor point around which the stamp block is positioned.
     public let anchorPoint: CGPoint
-    /// Bounding band reserved for the bottom-center stamp (used for layout clamping and luminance sampling).
+    /// Bounding band reserved for the bottom stamp (used for layout clamping, alignment, and luminance sampling).
     public let anchorBandRect: CGRect
     /// Computed font point size scaled from the photo's reference dimension.
     public let fontSize: CGFloat
@@ -23,6 +25,7 @@ public struct StampAnchorGeometry: Equatable, Sendable {
     public init(
         canvasSize: CGSize,
         imageRect: CGRect,
+        blurMatRect: CGRect? = nil,
         anchorPoint: CGPoint,
         anchorBandRect: CGRect,
         fontSize: CGFloat,
@@ -31,6 +34,7 @@ public struct StampAnchorGeometry: Equatable, Sendable {
     ) {
         self.canvasSize = canvasSize
         self.imageRect = imageRect
+        self.blurMatRect = blurMatRect
         self.anchorPoint = anchorPoint
         self.anchorBandRect = anchorBandRect
         self.fontSize = fontSize
@@ -91,11 +95,74 @@ public struct StampAnchorGeometry: Equatable, Sendable {
             return StampAnchorGeometry(
                 canvasSize: canvasSize,
                 imageRect: imageRect,
+                blurMatRect: nil,
                 anchorPoint: CGPoint(x: anchorX, y: anchorY),
                 anchorBandRect: anchorBandRect,
                 fontSize: fontSize,
                 itemSpacing: itemSpacing,
                 maxStampWidth: maxStampWidth
+            )
+
+        case .blurMatFrame:
+            let opts = preset.blurMatFrame
+            let blurMatBorder = max(0, (referenceEdge * max(0, opts.blurBorderRatio)).rounded())
+            let baseOuter = max(0, (referenceEdge * max(0, opts.outerMarginRatio)).rounded())
+
+            let matWidth = width + blurMatBorder * 2.0
+            let matHeight = height + blurMatBorder * 2.0
+
+            let canvasSize: CGSize
+            let matOriginX: CGFloat
+            let matOriginY: CGFloat
+
+            if opts.squareCanvas {
+                let side = max(matWidth, matHeight) + baseOuter * 2.0
+                canvasSize = CGSize(width: side, height: side)
+                matOriginX = ((side - matWidth) / 2.0).rounded()
+                matOriginY = ((side - matHeight) / 2.0).rounded()
+            } else {
+                let outerSide = baseOuter
+                let outerTop = baseOuter
+                let outerBottom = preset.showDataStamp
+                    ? max(baseOuter, (referenceEdge * 0.11).rounded())
+                    : baseOuter
+                canvasSize = CGSize(
+                    width: matWidth + outerSide * 2.0,
+                    height: matHeight + outerTop + outerBottom
+                )
+                matOriginX = outerSide
+                matOriginY = outerBottom
+            }
+
+            let matRect = CGRect(x: matOriginX, y: matOriginY, width: matWidth, height: matHeight)
+            let imageRect = CGRect(
+                x: matRect.minX + blurMatBorder,
+                y: matRect.minY + blurMatBorder,
+                width: width,
+                height: height
+            )
+
+            let bandMinX = matRect.minX
+            let bandWidth = max(1, matRect.width)
+            let bottomOuterHeight = max(1, matRect.minY)
+            let anchorX = canvasSize.width / 2.0
+            let anchorY = bottomOuterHeight * 0.5
+            let anchorBandRect = CGRect(
+                x: bandMinX,
+                y: 0,
+                width: bandWidth,
+                height: bottomOuterHeight
+            )
+
+            return StampAnchorGeometry(
+                canvasSize: canvasSize,
+                imageRect: imageRect,
+                blurMatRect: matRect,
+                anchorPoint: CGPoint(x: anchorX, y: anchorY),
+                anchorBandRect: anchorBandRect,
+                fontSize: fontSize,
+                itemSpacing: itemSpacing,
+                maxStampWidth: bandWidth
             )
 
         case .burnedIn:

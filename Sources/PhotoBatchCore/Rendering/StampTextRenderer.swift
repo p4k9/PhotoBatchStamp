@@ -35,8 +35,8 @@ public struct StampTextRenderer: Sendable {
         return NSFont.systemFont(ofSize: clampedSize, weight: .regular) as CTFont
     }
 
-    /// Renders optional caption (left), optional capture date (center), and EXIF tokens
-    /// (right when paired with caption/date, or centered when solo) on one single line.
+    /// Renders optional caption, optional capture date, and EXIF tokens on one single line
+    /// using the requested horizontal `alignment` (`.center` default).
     /// Returns `nil` when all three inputs are empty.
     public func renderStampLayer(
         exifItems: [String],
@@ -44,7 +44,8 @@ public struct StampTextRenderer: Sendable {
         dateText: String? = nil,
         geometry: StampAnchorGeometry,
         fontName: String,
-        textColor: RGBAColor
+        textColor: RGBAColor,
+        alignment: StampAlignment = .center
     ) -> RenderResult? {
         let normalizedCaption = caption.flatMap { $0.isEmpty ? nil : $0 }
         let normalizedDate = dateText.flatMap { $0.isEmpty ? nil : $0 }
@@ -95,48 +96,86 @@ public struct StampTextRenderer: Sendable {
         let verticalBandRect = geometry.stampRect(for: CGSize(width: bandWidth, height: lineHeight))
         let baselineY = verticalBandRect.minY + measured.maxDescent
 
-        // Compute horizontal X positions on the single line.
+        // Compute horizontal X positions on the single line respecting StampAlignment.
         var captionX: CGFloat?
         var exifX: CGFloat?
         var dateX: CGFloat?
 
-        if let cap = measured.captionLine {
-            captionX = bandMinX
-            _ = cap
-        }
+        let slotCount = (measured.captionLine != nil ? 1 : 0)
+            + (measured.dateLine != nil ? 1 : 0)
+            + (!measured.exifLines.isEmpty ? 1 : 0)
 
-        if !measured.exifLines.isEmpty {
-            if hasCaption || hasDate {
-                // Push EXIF photo data to the right edge, leaving clean space in the middle.
-                exifX = max(bandMinX, bandMaxX - measured.exifRowWidth)
-            } else {
-                // Solo EXIF remains centered on the bottom-center anchor.
-                exifX = geometry.anchorPoint.x - measured.exifRowWidth / 2.0
+        switch alignment {
+        case .left:
+            var cursorX = bandMinX
+            if let capLine = measured.captionLine {
+                captionX = cursorX
+                cursorX += capLine.width + measured.slotGap
             }
-        }
-
-        if let dateLine = measured.dateLine {
-            let minGap = measured.slotGap
-            let leftLimit: CGFloat
-            if let capX = captionX, let capLine = measured.captionLine {
-                leftLimit = capX + capLine.width + minGap
-            } else {
-                leftLimit = bandMinX
+            if let dateLine = measured.dateLine {
+                dateX = cursorX
+                cursorX += dateLine.width + measured.slotGap
+            }
+            if !measured.exifLines.isEmpty {
+                exifX = cursorX
             }
 
-            let rightLimit: CGFloat
-            if let exX = exifX {
-                rightLimit = exX - minGap
-            } else {
-                rightLimit = bandMaxX
+        case .right:
+            let totalPackedWidth = measured.minimumRequiredWidth
+            var cursorX = max(bandMinX, bandMaxX - totalPackedWidth)
+            if let capLine = measured.captionLine {
+                captionX = cursorX
+                cursorX += capLine.width + measured.slotGap
+            }
+            if let dateLine = measured.dateLine {
+                dateX = cursorX
+                cursorX += dateLine.width + measured.slotGap
+            }
+            if !measured.exifLines.isEmpty {
+                exifX = cursorX
             }
 
-            let idealCenterX = geometry.anchorPoint.x - dateLine.width / 2.0
-            if idealCenterX >= leftLimit && (idealCenterX + dateLine.width) <= rightLimit {
-                dateX = idealCenterX
+        case .center:
+            if slotCount == 1 {
+                if let capLine = measured.captionLine {
+                    captionX = max(bandMinX, geometry.anchorPoint.x - capLine.width / 2.0)
+                } else if let dateLine = measured.dateLine {
+                    dateX = max(bandMinX, geometry.anchorPoint.x - dateLine.width / 2.0)
+                } else if !measured.exifLines.isEmpty {
+                    exifX = max(bandMinX, geometry.anchorPoint.x - measured.exifRowWidth / 2.0)
+                }
             } else {
-                let midpoint = (leftLimit + rightLimit) / 2.0
-                dateX = max(bandMinX, min(bandMaxX - dateLine.width, midpoint - dateLine.width / 2.0))
+                // Multi-slot centered composition: Caption on left, Date centered, EXIF pushed right.
+                if measured.captionLine != nil {
+                    captionX = bandMinX
+                }
+                if !measured.exifLines.isEmpty {
+                    exifX = max(bandMinX, bandMaxX - measured.exifRowWidth)
+                }
+                if let dateLine = measured.dateLine {
+                    let minGap = measured.slotGap
+                    let leftLimit: CGFloat
+                    if let capX = captionX, let capLine = measured.captionLine {
+                        leftLimit = capX + capLine.width + minGap
+                    } else {
+                        leftLimit = bandMinX
+                    }
+
+                    let rightLimit: CGFloat
+                    if let exX = exifX {
+                        rightLimit = exX - minGap
+                    } else {
+                        rightLimit = bandMaxX
+                    }
+
+                    let idealCenterX = geometry.anchorPoint.x - dateLine.width / 2.0
+                    if idealCenterX >= leftLimit && (idealCenterX + dateLine.width) <= rightLimit {
+                        dateX = idealCenterX
+                    } else {
+                        let midpoint = (leftLimit + rightLimit) / 2.0
+                        dateX = max(bandMinX, min(bandMaxX - dateLine.width, midpoint - dateLine.width / 2.0))
+                    }
+                }
             }
         }
 

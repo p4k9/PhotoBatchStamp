@@ -296,6 +296,7 @@ struct PreviewCanvasView: View {
                 FluidSegmentedSwitch(
                     options: [
                         (StampPlacement.borderFrame, "Polaroid", nil),
+                        (StampPlacement.blurMatFrame, "Blur Mat", nil),
                         (StampPlacement.burnedIn, "Burned-In", nil)
                     ],
                     selection: $viewModel.preset.placement,

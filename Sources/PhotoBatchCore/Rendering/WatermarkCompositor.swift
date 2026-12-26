@@ -85,9 +85,9 @@ public final class WatermarkCompositor: @unchecked Sendable {
             filmGrainAmount: preset.filmGrainAmount
         )
 
-        let exifItems = formatter.items(from: metadata, preset: preset)
-        let caption = formatter.normalizedCaption(preset.captionText)
-        let dateText = formatter.formattedDate(from: metadata, preset: preset)
+        let exifItems = preset.showDataStamp ? formatter.items(from: metadata, preset: preset) : []
+        let caption = preset.showDataStamp ? formatter.normalizedCaption(preset.captionText) : nil
+        let dateText = preset.showDataStamp ? formatter.formattedDate(from: metadata, preset: preset) : nil
 
         // Caption, EXIF date, and EXIF photo data all share one single horizontal line.
         let geometry = StampAnchorGeometry.calculate(
@@ -99,6 +99,16 @@ public final class WatermarkCompositor: @unchecked Sendable {
         switch preset.placement {
         case .borderFrame:
             return compositeBorderFrame(
+                adjustedImage: adjustedImage,
+                geometry: geometry,
+                exifItems: exifItems,
+                caption: caption,
+                dateText: dateText,
+                preset: preset
+            )
+
+        case .blurMatFrame:
+            return compositeBlurMatFrame(
                 adjustedImage: adjustedImage,
                 geometry: geometry,
                 exifItems: exifItems,
@@ -243,7 +253,116 @@ public final class WatermarkCompositor: @unchecked Sendable {
             dateText: dateText,
             geometry: geometry,
             fontName: preset.fontName,
-            textColor: textColor
+            textColor: textColor,
+            alignment: preset.stampAlignment
+        ) {
+            composed = stamp.stampImage.composited(over: composed).cropped(to: canvasRect)
+            drawnRect = stamp.drawnRect
+            captionRect = stamp.captionRect
+            dateRect = stamp.dateRect
+            exifRect = stamp.exifRect
+        }
+
+        return CompositeResult(
+            image: composed,
+            geometry: geometry,
+            resolvedBlendMode: nil,
+            renderedExifItems: exifItems,
+            renderedCaption: caption,
+            renderedDate: dateText,
+            stampDrawnRect: drawnRect,
+            captionDrawnRect: captionRect,
+            dateDrawnRect: dateRect,
+            exifDrawnRect: exifRect
+        )
+    }
+
+    private func compositeBlurMatFrame(
+        adjustedImage: CIImage,
+        geometry: StampAnchorGeometry,
+        exifItems: [String],
+        caption: String?,
+        dateText: String?,
+        preset: BatchEditPreset
+    ) -> CompositeResult {
+        let canvasRect = CGRect(origin: .zero, size: geometry.canvasSize)
+        let opts = preset.blurMatFrame
+        let outerColor = ColorHexParser.parse(opts.outerBorderColorHex, fallback: .white)
+        var composed = CIImage(color: outerColor.ciColor).cropped(to: canvasRect)
+
+        let matRect = geometry.blurMatRect ?? geometry.imageRect
+        let srcWidth = max(1, adjustedImage.extent.width)
+        let srcHeight = max(1, adjustedImage.extent.height)
+        let referenceEdge = min(srcWidth, srcHeight)
+
+        // 1. Softly blurred, aspect-filled photo mat layer inside `matRect`
+        if matRect.width > geometry.imageRect.width || matRect.height > geometry.imageRect.height {
+            let fillScale = max(matRect.width / srcWidth, matRect.height / srcHeight)
+            let scaledW = srcWidth * fillScale
+            let scaledH = srcHeight * fillScale
+            let offsetX = matRect.midX - scaledW / 2.0
+            let offsetY = matRect.midY - scaledH / 2.0
+
+            let normalizedSource = adjustedImage.transformed(
+                by: CGAffineTransform(
+                    translationX: -adjustedImage.extent.origin.x,
+                    y: -adjustedImage.extent.origin.y
+                )
+            )
+            let expandedMat = normalizedSource
+                .transformed(by: CGAffineTransform(scaleX: fillScale, y: fillScale))
+                .transformed(by: CGAffineTransform(translationX: offsetX, y: offsetY))
+
+            let blurRadius = max(0, referenceEdge * max(0, opts.blurRadiusRatio))
+            let blurredMat: CIImage
+            if blurRadius >= 0.5, let blurFilter = CIFilter(name: "CIGaussianBlur") {
+                blurFilter.setValue(expandedMat.clampedToExtent(), forKey: kCIInputImageKey)
+                blurFilter.setValue(blurRadius, forKey: kCIInputRadiusKey)
+                blurredMat = (blurFilter.outputImage ?? expandedMat).cropped(to: matRect)
+            } else {
+                blurredMat = expandedMat.cropped(to: matRect)
+            }
+
+            composed = blurredMat.composited(over: composed).cropped(to: canvasRect)
+        }
+
+        // 2. Crisp inner keyline frame separating the sharp photo from the blurred photo mat
+        let keylineWidth = max(0, (referenceEdge * max(0, opts.keylineWidthRatio)).rounded())
+        if keylineWidth > 0 {
+            let keylineRect = geometry.imageRect
+                .insetBy(dx: -keylineWidth, dy: -keylineWidth)
+                .intersection(matRect)
+            if !keylineRect.isEmpty {
+                let keylineColor = ColorHexParser.parse(opts.keylineColorHex, fallback: RGBAColor(red: 0.90, green: 0.89, blue: 0.86, alpha: 1.0))
+                let keylineImage = CIImage(color: keylineColor.ciColor).cropped(to: keylineRect)
+                composed = keylineImage.composited(over: composed).cropped(to: canvasRect)
+            }
+        }
+
+        // 3. Crisp edited source photo centered inside the keyline
+        let positionedPhoto = adjustedImage.transformed(
+            by: CGAffineTransform(
+                translationX: geometry.imageRect.origin.x - adjustedImage.extent.origin.x,
+                y: geometry.imageRect.origin.y - adjustedImage.extent.origin.y
+            )
+        )
+        composed = positionedPhoto.composited(over: composed).cropped(to: canvasRect)
+
+        // 4. Optional data stamp in the bottom outer border band
+        let textColor = ColorHexParser.parse(preset.textColorHex, fallback: .charcoal)
+        var drawnRect: CGRect?
+        var captionRect: CGRect?
+        var dateRect: CGRect?
+        var exifRect: CGRect?
+
+        if let stamp = textRenderer.renderStampLayer(
+            exifItems: exifItems,
+            caption: caption,
+            dateText: dateText,
+            geometry: geometry,
+            fontName: preset.fontName,
+            textColor: textColor,
+            alignment: preset.stampAlignment
         ) {
             composed = stamp.stampImage.composited(over: composed).cropped(to: canvasRect)
             drawnRect = stamp.drawnRect
@@ -295,7 +414,8 @@ public final class WatermarkCompositor: @unchecked Sendable {
             dateText: dateText,
             geometry: geometry,
             fontName: preset.fontName,
-            textColor: effectiveColor
+            textColor: effectiveColor,
+            alignment: preset.stampAlignment
         ) else {
             return CompositeResult(
                 image: adjustedImage.cropped(to: canvasRect),
