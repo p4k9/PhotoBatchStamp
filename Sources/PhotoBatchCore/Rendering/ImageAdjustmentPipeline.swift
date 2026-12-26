@@ -6,13 +6,21 @@ import Foundation
 /// and film style/grain filters to a `CIImage`.
 public struct ImageAdjustmentPipeline: Sendable {
     private let filmFilterProcessor: FilmFilterProcessor
+    private let colorEngine: DarkroomColorEngine
+    private let analogOverlayRenderer: AnalogOverlayRenderer
 
-    public init(filmFilterProcessor: FilmFilterProcessor = FilmFilterProcessor()) {
+    public init(
+        filmFilterProcessor: FilmFilterProcessor = FilmFilterProcessor(),
+        colorEngine: DarkroomColorEngine = DarkroomColorEngine(),
+        analogOverlayRenderer: AnalogOverlayRenderer = AnalogOverlayRenderer()
+    ) {
         self.filmFilterProcessor = filmFilterProcessor
+        self.colorEngine = colorEngine
+        self.analogOverlayRenderer = analogOverlayRenderer
     }
 
-    /// Applies rotation/flip, optional normalized crop, darkroom tonal/detail adjustments,
-    /// and optional film style/grain filter, normalizing the output origin to `(0, 0)`.
+    /// Applies rotation/flip, optional normalized crop, darkroom tonal/detail/curve/HSL adjustments,
+    /// film style/grain filter, analog light leaks/dust, and optional 90s Quartz LED date stamp.
     public func apply(
         to image: CIImage,
         rotation: RotationDelta,
@@ -20,7 +28,10 @@ public struct ImageAdjustmentPipeline: Sendable {
         tonalAdjustments: TonalAdjustments,
         filmFilter: FilmStyleFilter = .none,
         filmFilterIntensity: Double = 1.0,
-        filmGrainAmount: Double? = nil
+        filmGrainAmount: Double? = nil,
+        analogOverlays: AnalogOverlayOptions = .none,
+        quartzDate: QuartzDateOptions = .disabled,
+        captureDate: Date? = nil
     ) -> CIImage {
         var current = normalizeOrigin(image)
 
@@ -43,6 +54,14 @@ public struct ImageAdjustmentPipeline: Sendable {
                 grainOverride: filmGrainAmount,
                 to: current
             )
+        }
+
+        if !analogOverlays.isIdentity {
+            current = analogOverlayRenderer.applyAnalogOverlays(analogOverlays, to: current)
+        }
+
+        if quartzDate.enabled {
+            current = analogOverlayRenderer.applyQuartzDateStamp(quartzDate, date: captureDate, to: current)
         }
 
         return normalizeOrigin(current)
@@ -261,6 +280,15 @@ public struct ImageAdjustmentPipeline: Sendable {
             if let result = filter.outputImage {
                 output = result
             }
+        }
+
+        // 7b. Interactive RGB + Master Tone Curves & 6-Band HSL Selective Color Mixer
+        if !adjustments.toneCurves.isIdentity || !adjustments.hslMixer.isIdentity {
+            output = colorEngine.apply(
+                toneCurves: adjustments.toneCurves,
+                hslMixer: adjustments.hslMixer,
+                to: output
+            )
         }
 
         // 8. Snapseed-Style Structure / Clarity (midtone local micro-contrast)

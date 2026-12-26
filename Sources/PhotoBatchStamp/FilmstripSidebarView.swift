@@ -227,6 +227,12 @@ private struct FilmstripRowView: View {
                             .font(.caption2)
                             .foregroundStyle(.tint)
                     }
+                    if item.perPhotoDarkroom != nil {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.caption2)
+                            .foregroundStyle(StudioTheme.cyanPulse)
+                            .help("Custom per-photo Darkroom edits active")
+                    }
                 }
             }
         }

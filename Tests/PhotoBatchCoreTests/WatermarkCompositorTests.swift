@@ -661,4 +661,180 @@ final class WatermarkCompositorTests: XCTestCase {
         let renderedBurned = try compositor.renderCGImage(from: burnedResult)
         XCTAssertEqual(TestImageFactory.countDifferingPixels(between: source, and: renderedBurned), 0)
     }
+
+    func testFilmStrip35mmSprocketsAndEdgeMarkings() throws {
+        let source = TestImageFactory.makeSolidImage(width: 900, height: 600, red: 0.25, green: 0.35, blue: 0.45)
+        var preset = BatchEditPreset.filmStrip35mm
+        preset.filmFilter = .portra400
+        preset.filmStripFrame.frameNumber = 24
+
+        let result = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: preset)
+        let rendered = try compositor.renderCGImage(from: result)
+
+        XCTAssertGreaterThan(rendered.height, 600, "35mm Film Strip adds top & bottom celluloid rails")
+        XCTAssertGreaterThan(rendered.width, 900, "35mm Film Strip adds side film rebate")
+
+        // Corner celluloid base is rich dark black (#111113)
+        let corner = TestImageFactory.samplePixelBottomLeft(in: rendered, x: 2, y: 2)
+        XCTAssertLessThan(corner.r, 40)
+        XCTAssertLessThan(corner.g, 40)
+        XCTAssertLessThan(corner.b, 45)
+
+        // Top rail contains bright sprocket holes (higher luminance than solid black base)
+        let topRailLum = TestImageFactory.averageLuminance(
+            of: rendered,
+            inBottomLeftRect: CGRect(x: 0, y: result.geometry.imageRect.maxY, width: CGFloat(rendered.width), height: CGFloat(rendered.height) - result.geometry.imageRect.maxY)
+        )
+        XCTAssertGreaterThan(topRailLum, 0.14, "Sprocket perforations and amber edge markings should brighten the dark celluloid rail")
+    }
+
+    func testMuseumDoubleBevelMatAndRecessedShadow() throws {
+        let source = TestImageFactory.makeSolidImage(width: 600, height: 400, red: 0.78, green: 0.78, blue: 0.78)
+        let preset = BatchEditPreset.museumArchival
+
+        let result = compositor.composite(image: CIImage(cgImage: source), metadata: sampleExif, preset: preset)
+        let rendered = try compositor.renderCGImage(from: result)
+
+        // Generous archival rag white outer mat
+        XCTAssertGreaterThan(rendered.width, 700)
+        XCTAssertGreaterThan(rendered.height, 500)
+        let corner = TestImageFactory.samplePixelBottomLeft(in: rendered, x: 5, y: 5)
+        XCTAssertGreaterThan(corner.r, 235)
+        XCTAssertGreaterThan(corner.g, 230)
+
+        // Recessed inner shadow darkens the top inner edge of the bright mounted print vs center
+        let imgRect = result.geometry.imageRect
+        let topEdgeLum = TestImageFactory.averageLuminance(
+            of: rendered,
+            inBottomLeftRect: CGRect(x: imgRect.minX + 40, y: imgRect.maxY - 4, width: 200, height: 3)
+        )
+        let centerLum = TestImageFactory.averageLuminance(
+            of: rendered,
+            inBottomLeftRect: CGRect(x: imgRect.midX - 40, y: imgRect.midY - 20, width: 80, height: 40)
+        )
+        XCTAssertLessThan(topEdgeLum, centerLum - 0.05, "Recessed museum mat shadow should gently darken the top print edge")
+    }
+
+    func testInstantCameraAspectLocksComputeAuthenticCenteredCrops() {
+        let landscapeSize = CGSize(width: 1800, height: 1200)
+
+        for format in InstantFrameFormat.allCases {
+            let crop = format.centeredNormalizedCrop(for: landscapeSize)
+            let pxRect = crop.pixelRectBottomLeft(for: landscapeSize)
+            let actualAspect = Double(pxRect.width / pxRect.height)
+            XCTAssertEqual(actualAspect, format.photoAspectRatio, accuracy: 0.02, "\(format.displayName) should lock to its authentic aspect ratio")
+            XCTAssertGreaterThan(format.borderOptions.bottomBorderRatio, format.borderOptions.sideBorderRatio)
+        }
+    }
+
+    func testToneCurvesAndHSLSelectiveColorEngine() throws {
+        let engine = DarkroomColorEngine()
+
+        // 1. Matte Fade curve lifts pure black floor upward
+        let darkImg = TestImageFactory.makeSolidImage(width: 120, height: 120, red: 0.02, green: 0.02, blue: 0.02)
+        let matteCurves = ToneCurveChannels(master: .matteFade)
+        let curvedCI = engine.apply(toneCurves: matteCurves, hslMixer: .neutral, to: CIImage(cgImage: darkImg))
+        let curvedCG = try XCTUnwrap(compositor.renderCIImage(curvedCI))
+        let matteLum = TestImageFactory.averageLuminance(of: curvedCG, inBottomLeftRect: CGRect(x: 10, y: 10, width: 100, height: 100))
+        XCTAssertGreaterThan(matteLum, 0.07, "Matte fade tone curve should lift near-black shadows")
+
+        // 2. HSL Selective Color shifts Blue band without tinting neutral gray
+        let blueImg = TestImageFactory.makeSolidImage(width: 120, height: 120, red: 0.15, green: 0.42, blue: 0.85)
+        let grayImg = TestImageFactory.makeSolidImage(width: 120, height: 120, red: 0.50, green: 0.50, blue: 0.50)
+
+        var mixer = HSLColorMixer.neutral
+        mixer.blue = HSLAdjustment(hue: 0.0, saturation: -0.8, luminance: -0.6)
+
+        let mutedBlueCI = engine.apply(toneCurves: .linear, hslMixer: mixer, to: CIImage(cgImage: blueImg))
+        let mutedBlueCG = try XCTUnwrap(compositor.renderCIImage(mutedBlueCI))
+        let blueBefore = TestImageFactory.samplePixelBottomLeft(in: blueImg, x: 60, y: 60)
+        let blueAfter = TestImageFactory.samplePixelBottomLeft(in: mutedBlueCG, x: 60, y: 60)
+        XCTAssertLessThan(blueAfter.b, blueBefore.b - 25, "Desaturating & darkening Blue HSL band should visibly darken/mute blue pixels")
+
+        let grayAfterCI = engine.apply(toneCurves: .linear, hslMixer: mixer, to: CIImage(cgImage: grayImg))
+        let grayAfterCG = try XCTUnwrap(compositor.renderCIImage(grayAfterCI))
+        let grayPx = TestImageFactory.samplePixelBottomLeft(in: grayAfterCG, x: 60, y: 60)
+        XCTAssertEqual(Int(grayPx.r), Int(grayPx.b), accuracy: 3, "Selective HSL must protect neutral gray pixels")
+    }
+
+    func testLightLeaksDustAndQuartzLEDDateOverlay() throws {
+        let darkSource = TestImageFactory.makeSolidImage(width: 600, height: 400, red: 0.08, green: 0.09, blue: 0.10)
+        let captureDate = try XCTUnwrap(ExifReader.parseExifDateString("2026:12:26 17:16:00"))
+        let exifWithDate = ExifMetadata(iso: 400, aperture: 2.8, shutterSpeed: 1.0 / 125.0, captureDate: captureDate)
+
+        var preset = BatchEditPreset.burnedInOptical
+        preset.showDataStamp = false
+        preset.analogOverlays = AnalogOverlayOptions(
+            lightLeakStyle: .warmEdge,
+            lightLeakIntensity: 0.75,
+            dustIntensity: 0.55,
+            seed: 42
+        )
+        preset.quartzDate = QuartzDateOptions(
+            enabled: true,
+            color: .amberOrange,
+            format: .yyMMdd,
+            opacity: 0.95,
+            glowIntensity: 0.75
+        )
+
+        let rendered = try compositor.renderCGImage(from: darkSource, metadata: exifWithDate, preset: preset)
+        XCTAssertEqual(rendered.width, 600)
+        XCTAssertEqual(rendered.height, 400)
+
+        // Bottom-right corner should glow brightly with the warm orange 7-segment LED date
+        let ledRegionLum = TestImageFactory.averageLuminance(
+            of: rendered,
+            inBottomLeftRect: CGRect(x: 420, y: 10, width: 165, height: 40)
+        )
+        XCTAssertGreaterThan(ledRegionLum, 0.14, "90s Quartz LED date should glow visibly in bottom-right corner")
+
+        // Right edge should carry warm amber light leak boost
+        let edgeLum = TestImageFactory.averageLuminance(
+            of: rendered,
+            inBottomLeftRect: CGRect(x: 560, y: 120, width: 38, height: 180)
+        )
+        XCTAssertGreaterThan(edgeLum, 0.18, "Warm edge light leak should noticeably illuminate the right film edge")
+
+        // Quartz date formatter check
+        let renderer = AnalogOverlayRenderer()
+        XCTAssertEqual(renderer.formatQuartzDate(captureDate, format: .yyMMdd), "'26 12 26")
+        XCTAssertEqual(renderer.formatQuartzDate(captureDate, format: .mmDDyy), "12 26 '26")
+    }
+
+    func testContactSheetExporterGeneratesPaginatedProofSheets() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ContactSheetTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        // Write 7 tiny synthetic JPEG photos so a 2x3 grid (6 per sheet) paginates into 2 sheets
+        var inputs: [ContactSheetInput] = []
+        for i in 1...7 {
+            let fileURL = tempDir.appendingPathComponent("frame_\(i).jpg")
+            let data = TestImageFactory.makeJPEGData(width: 300, height: 200)
+            try data.write(to: fileURL)
+            inputs.append(ContactSheetInput(sourceURL: fileURL, metadata: sampleExif, preset: .polaroidClassic))
+        }
+
+        let outDir = tempDir.appendingPathComponent("out", isDirectory: true)
+        let exporter = ContactSheetExporter()
+        let options = ContactSheetOptions(
+            gridLayout: .grid2x3,
+            background: .darkroomBlack,
+            sheetTitle: "ROLL 01 PROOF",
+            showFrameNumbers: true,
+            showExifCaptions: true,
+            outputWidthPixels: 1200,
+            quality: 0.88
+        )
+
+        let urls = try exporter.exportContactSheets(inputs: inputs, options: options, destinationDirectory: outDir)
+        XCTAssertEqual(urls.count, 2, "7 photos on a 2x3 sheet should paginate into 2 contact sheets")
+        for url in urls {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            XCTAssertGreaterThan((attrs[.size] as? Int) ?? 0, 10_000)
+        }
+    }
 }

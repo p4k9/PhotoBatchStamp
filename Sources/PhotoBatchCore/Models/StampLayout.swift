@@ -178,6 +178,71 @@ public struct StampAnchorGeometry: Equatable, Sendable {
                 maxStampWidth: anchorBandRect.width
             )
 
+        case .filmStripFrame:
+            let opts = preset.filmStripFrame
+            let railHeight = max(24, (referenceEdge * max(0.06, opts.railHeightRatio)).rounded())
+            let sideRebate = max(8, (referenceEdge * 0.026).rounded())
+            let canvasSize = CGSize(
+                width: width + sideRebate * 2.0,
+                height: height + railHeight * 2.0
+            )
+            let imageRect = CGRect(x: sideRebate, y: railHeight, width: width, height: height)
+
+            // Reserve the inner rebate strip between the bottom sprocket holes and photo edge for optional stamp
+            let bandHeight = max(12, (railHeight * 0.34).rounded())
+            let anchorY = railHeight - bandHeight * 0.55
+            let anchorBandRect = CGRect(
+                x: imageRect.minX,
+                y: max(0, anchorY - bandHeight / 2.0),
+                width: max(1, imageRect.width),
+                height: bandHeight
+            )
+
+            return StampAnchorGeometry(
+                canvasSize: canvasSize,
+                imageRect: imageRect,
+                blurMatRect: nil,
+                anchorPoint: CGPoint(x: canvasSize.width / 2.0, y: anchorY),
+                anchorBandRect: anchorBandRect,
+                fontSize: max(8.0, (fontSize * 0.78).rounded()),
+                itemSpacing: itemSpacing * 0.85,
+                maxStampWidth: anchorBandRect.width
+            )
+
+        case .museumMatFrame:
+            let opts = preset.museumMatFrame
+            let outerMat = max(12, (referenceEdge * max(0.02, opts.outerMatRatio)).rounded())
+            let innerBevel = max(0, (referenceEdge * max(0, opts.innerBevelRatio)).rounded())
+            let totalSide = outerMat + innerBevel
+            let totalTop = outerMat + innerBevel
+            let totalBottom = outerMat + innerBevel
+
+            let canvasSize = CGSize(
+                width: width + totalSide * 2.0,
+                height: height + totalTop + totalBottom
+            )
+            let imageRect = CGRect(x: totalSide, y: totalBottom, width: width, height: height)
+            let bevelOuterRect = imageRect.insetBy(dx: -innerBevel, dy: -innerBevel)
+
+            let anchorY = outerMat * 0.5
+            let anchorBandRect = CGRect(
+                x: bevelOuterRect.minX,
+                y: 0,
+                width: max(1, bevelOuterRect.width),
+                height: max(1, outerMat)
+            )
+
+            return StampAnchorGeometry(
+                canvasSize: canvasSize,
+                imageRect: imageRect,
+                blurMatRect: bevelOuterRect,
+                anchorPoint: CGPoint(x: canvasSize.width / 2.0, y: anchorY),
+                anchorBandRect: anchorBandRect,
+                fontSize: fontSize,
+                itemSpacing: itemSpacing,
+                maxStampWidth: anchorBandRect.width
+            )
+
         case .burnedIn:
             let canvasSize = CGSize(width: width, height: height)
             let imageRect = CGRect(origin: .zero, size: canvasSize)

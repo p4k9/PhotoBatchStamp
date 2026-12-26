@@ -1,18 +1,27 @@
 import PhotoBatchCore
 import SwiftUI
 
-/// Dedicated, futuristic Darkroom editing pane with 1-click Quick Refine looks,
-/// visual color-swatch Film Simulation Rack (Fuji, Kodak, Caffenol, CineStill, Ilford),
-/// live RGB Histogram, Snapseed-style Structure/Clarity & Sharpening, Split Toning,
-/// Halation, White Balance Eyedropper, and optional plain-English Tool Guide hints.
+/// Dedicated, futuristic Darkroom editing pane with:
+/// - Per-Photo vs Batch editing scope (`All Photos` ↔ `This Photo`)
+/// - Live Scope RGB Histogram & 1-click Quick Refine Looks
+/// - Visual Color-Swatch Film Simulation Rack (19 stocks)
+/// - Light & White Balance + Interactive RGB/Master Tone Curves
+/// - 6-Band HSL Selective Color Mixer
+/// - Snapseed-style Structure/Clarity, Sharpening, Halation & Vignette
+/// - Procedural Light Leaks, Analog Dust/Scratches & 90s Quartz LED Date Stamp
+/// - Split Toning & Geometry
 struct DarkroomInspectorView: View {
     @Bindable var viewModel: PhotoBatchViewModel
 
     @State private var filmCategoryFilter: FilmCategoryTab = .fujifilm
+    @State private var selectedHSLBand: HSLColorBand = .orange
     @State private var expandQuickLooks = true
     @State private var expandFilm = true
     @State private var expandLight = true
+    @State private var expandCurves = false
+    @State private var expandHSL = false
     @State private var expandDetail = true
+    @State private var expandAnalogFX = false
     @State private var expandSplitTone = false
     @State private var expandGeometry = false
 
@@ -36,6 +45,7 @@ struct DarkroomInspectorView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 darkroomHeader
+                editScopeBar
 
                 // Live RGB & Luminance Scope
                 GlassCard(darkroomStyled: true, padding: 10) {
@@ -79,8 +89,8 @@ struct DarkroomInspectorView: View {
                             Label("Film Simulations", systemImage: "film.stack")
                                 .font(.system(size: 12.5, weight: .semibold))
                             Spacer()
-                            if viewModel.preset.filmFilter != .none {
-                                Text(viewModel.preset.filmFilter.displayName)
+                            if viewModel.activeFilmFilter != .none {
+                                Text(viewModel.activeFilmFilter.displayName)
                                     .font(.system(size: 10.5, weight: .medium))
                                     .foregroundStyle(StudioTheme.amberGlow)
                             }
@@ -99,6 +109,40 @@ struct DarkroomInspectorView: View {
                     }
                 }
 
+                // Interactive RGB + Master Tone Curves
+                GlassCard(darkroomStyled: true) {
+                    DisclosureGroup(isExpanded: $expandCurves) {
+                        toneCurvesContent
+                            .padding(.top, 8)
+                    } label: {
+                        HStack {
+                            Label("Tone Curves (RGB)", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Spacer()
+                            if !viewModel.activeTonalAdjustments.toneCurves.isIdentity {
+                                Circle().fill(StudioTheme.cyanPulse).frame(width: 6, height: 6)
+                            }
+                        }
+                    }
+                }
+
+                // 6-Band HSL Selective Color Mixer
+                GlassCard(darkroomStyled: true) {
+                    DisclosureGroup(isExpanded: $expandHSL) {
+                        hslMixerContent
+                            .padding(.top, 8)
+                    } label: {
+                        HStack {
+                            Label("HSL Color Mixer", systemImage: "paintpalette")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Spacer()
+                            if !viewModel.activeTonalAdjustments.hslMixer.isIdentity {
+                                Circle().fill(StudioTheme.fujiEmerald).frame(width: 6, height: 6)
+                            }
+                        }
+                    }
+                }
+
                 // Snapseed-Style Detail & Optics
                 GlassCard(darkroomStyled: true) {
                     DisclosureGroup(isExpanded: $expandDetail) {
@@ -107,6 +151,23 @@ struct DarkroomInspectorView: View {
                     } label: {
                         Label("Detail & Optics", systemImage: "sparkles.tv")
                             .font(.system(size: 12.5, weight: .semibold))
+                    }
+                }
+
+                // Light Leaks, Analog Dust & 90s Quartz LED Date
+                GlassCard(darkroomStyled: true) {
+                    DisclosureGroup(isExpanded: $expandAnalogFX) {
+                        analogFXContent
+                            .padding(.top, 8)
+                    } label: {
+                        HStack {
+                            Label("Light Leaks, Dust & Quartz", systemImage: "sun.dust")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Spacer()
+                            if !viewModel.activeAnalogOverlays.isIdentity || viewModel.activeQuartzDate.enabled {
+                                Circle().fill(StudioTheme.amberGlow).frame(width: 6, height: 6)
+                            }
+                        }
                     }
                 }
 
@@ -139,7 +200,7 @@ struct DarkroomInspectorView: View {
         .frame(minWidth: 325, idealWidth: 350, maxWidth: 400)
     }
 
-    // MARK: - Header
+    // MARK: - Header & Per-Photo Scope Bar
 
     private var darkroomHeader: some View {
         HStack(spacing: 8) {
@@ -175,6 +236,51 @@ struct DarkroomInspectorView: View {
             .buttonStyle(.borderedProminent)
             .tint(StudioTheme.amberGlow)
             .controlSize(.small)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var editScopeBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Apply Edits To")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                FluidSegmentedSwitch(
+                    options: [
+                        (DarkroomEditScope.batch, "All Photos", "photo.stack"),
+                        (DarkroomEditScope.singlePhoto, "This Photo", "photo")
+                    ],
+                    selection: $viewModel.darkroomEditScope,
+                    accent: StudioTheme.cyanPulse
+                )
+            }
+
+            if viewModel.selectedPhotoHasDarkroomOverride {
+                HStack(spacing: 6) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.caption2)
+                        .foregroundStyle(StudioTheme.cyanPulse)
+                    Text("Custom override active for this shot")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Sync All") {
+                        viewModel.syncSelectedDarkroomOverrideToBatch()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2)
+                    Button("Clear") {
+                        viewModel.clearSelectedPhotoDarkroomOverride()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(StudioTheme.cyanPulse.opacity(0.11), in: RoundedRectangle(cornerRadius: 7))
+            }
         }
         .padding(.horizontal, 2)
     }
@@ -244,10 +350,10 @@ struct DarkroomInspectorView: View {
                 spacing: 6
             ) {
                 ForEach(filmCategoryFilter.stocks, id: \.self) { stock in
-                    let isSelected = viewModel.preset.filmFilter == stock
+                    let isSelected = viewModel.activeFilmFilter == stock
                     Button {
                         withAnimation(StudioTheme.quickSpring) {
-                            viewModel.preset.filmFilter = stock
+                            viewModel.activeFilmFilter = stock
                         }
                     } label: {
                         HStack(spacing: 7) {
@@ -288,8 +394,8 @@ struct DarkroomInspectorView: View {
                 }
             }
 
-            if viewModel.preset.filmFilter != .none {
-                Text(viewModel.preset.filmFilter.subtitle)
+            if viewModel.activeFilmFilter != .none {
+                Text(viewModel.activeFilmFilter.subtitle)
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
 
@@ -297,7 +403,10 @@ struct DarkroomInspectorView: View {
                     title: "Simulation Strength",
                     hint: "Blend film look smoothly with your original colors.",
                     showHint: viewModel.showToolHints,
-                    value: $viewModel.preset.filmFilterIntensity,
+                    value: Binding(
+                        get: { viewModel.activeFilmFilterIntensity },
+                        set: { viewModel.activeFilmFilterIntensity = $0 }
+                    ),
                     range: 0.0...1.0,
                     resetValue: 1.0,
                     format: { String(format: "%.0f%%", $0 * 100) }
@@ -307,12 +416,12 @@ struct DarkroomInspectorView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text("Film Grain")
-                        .font(.system(size: 11.5, weight: viewModel.preset.filmGrainAmount != nil ? .semibold : .regular))
-                        .foregroundStyle(viewModel.preset.filmGrainAmount != nil ? .primary : .secondary)
+                        .font(.system(size: 11.5, weight: viewModel.activeFilmGrainAmount != nil ? .semibold : .regular))
+                        .foregroundStyle(viewModel.activeFilmGrainAmount != nil ? .primary : .secondary)
                     Spacer()
-                    if viewModel.preset.filmGrainAmount != nil {
+                    if viewModel.activeFilmGrainAmount != nil {
                         Button("Auto") {
-                            viewModel.preset.filmGrainAmount = nil
+                            viewModel.activeFilmGrainAmount = nil
                         }
                         .buttonStyle(.link)
                         .controlSize(.mini)
@@ -327,7 +436,7 @@ struct DarkroomInspectorView: View {
                 Slider(
                     value: Binding(
                         get: { viewModel.effectiveGrainAmount },
-                        set: { viewModel.preset.filmGrainAmount = $0 }
+                        set: { viewModel.activeFilmGrainAmount = $0 }
                     ),
                     in: 0.0...1.0
                 )
@@ -341,19 +450,18 @@ struct DarkroomInspectorView: View {
 
     private var lightAndColorContent: some View {
         VStack(alignment: .leading, spacing: 9) {
-            // Instant Auto Enhance + Eyedropper actions
             HStack(spacing: 6) {
                 Button {
                     viewModel.toggleAutoEnhance()
                 } label: {
                     Label(
-                        viewModel.preset.tonalAdjustments.autoEnhance ? "Auto Enhance On" : "Auto Enhance",
+                        viewModel.activeTonalAdjustments.autoEnhance ? "Auto Enhance On" : "Auto Enhance",
                         systemImage: "wand.and.stars"
                     )
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .tint(viewModel.preset.tonalAdjustments.autoEnhance ? StudioTheme.fujiEmerald : nil)
+                .tint(viewModel.activeTonalAdjustments.autoEnhance ? StudioTheme.fujiEmerald : nil)
                 .controlSize(.small)
                 .disabled(viewModel.selectedItem == nil)
 
@@ -377,14 +485,14 @@ struct DarkroomInspectorView: View {
                 title: "Exposure",
                 hint: "Overall brightness like adjusting camera shutter or ISO.",
                 showHint: viewModel.showToolHints,
-                value: $viewModel.preset.tonalAdjustments.exposureEV,
+                value: tonalBinding(\.exposureEV),
                 range: -2.0...2.0,
                 resetValue: 0.0,
                 format: { String(format: "%+.2f EV", $0) }
             )
             FluidSlider(
                 title: "Contrast",
-                value: $viewModel.preset.tonalAdjustments.contrast,
+                value: tonalBinding(\.contrast),
                 range: 0.5...1.5,
                 resetValue: 1.0,
                 format: { String(format: "%.2f", $0) }
@@ -393,7 +501,7 @@ struct DarkroomInspectorView: View {
                 title: "Highlights",
                 hint: "Slide left to recover bright skies & blown highlights.",
                 showHint: viewModel.showToolHints,
-                value: $viewModel.preset.tonalAdjustments.highlights,
+                value: tonalBinding(\.highlights),
                 range: 0.0...1.0,
                 resetValue: 1.0,
                 format: { String(format: "%.2f", $0) }
@@ -402,28 +510,28 @@ struct DarkroomInspectorView: View {
                 title: "Shadows",
                 hint: "Slide right to open up dark shadow detail.",
                 showHint: viewModel.showToolHints,
-                value: $viewModel.preset.tonalAdjustments.shadows,
+                value: tonalBinding(\.shadows),
                 range: -0.5...1.0,
                 resetValue: 0.0,
                 format: { String(format: "%+.2f", $0) }
             )
             FluidSlider(
                 title: "Whites",
-                value: $viewModel.preset.tonalAdjustments.whites,
+                value: tonalBinding(\.whites),
                 range: -0.25...0.25,
                 resetValue: 0.0,
                 format: { String(format: "%+.0f", $0 * 400) }
             )
             FluidSlider(
                 title: "Blacks",
-                value: $viewModel.preset.tonalAdjustments.blacks,
+                value: tonalBinding(\.blacks),
                 range: -0.25...0.25,
                 resetValue: 0.0,
                 format: { String(format: "%+.0f", $0 * 400) }
             )
             FluidSlider(
                 title: "Brightness",
-                value: $viewModel.preset.tonalAdjustments.brightness,
+                value: tonalBinding(\.brightness),
                 range: -0.4...0.4,
                 resetValue: 0.0,
                 format: { String(format: "%+.2f", $0) }
@@ -433,14 +541,14 @@ struct DarkroomInspectorView: View {
 
             FluidSlider(
                 title: "Warmth (Temp)",
-                value: $viewModel.preset.tonalAdjustments.temperatureDelta,
+                value: tonalBinding(\.temperatureDelta),
                 range: -1800...1800,
                 resetValue: 0.0,
                 format: { String(format: "%+.0fK", $0) }
             )
             FluidSlider(
                 title: "Tint (Green ↔ Magenta)",
-                value: $viewModel.preset.tonalAdjustments.tintDelta,
+                value: tonalBinding(\.tintDelta),
                 range: -100...100,
                 resetValue: 0.0,
                 format: { String(format: "%+.0f", $0) }
@@ -449,18 +557,138 @@ struct DarkroomInspectorView: View {
                 title: "Vibrance",
                 hint: "Boosts muted colors gently while protecting skin tones.",
                 showHint: viewModel.showToolHints,
-                value: $viewModel.preset.tonalAdjustments.vibrance,
+                value: tonalBinding(\.vibrance),
                 range: -1.0...1.0,
                 resetValue: 0.0,
                 format: { String(format: "%+.0f%%", $0 * 100) }
             )
             FluidSlider(
                 title: "Saturation",
-                value: $viewModel.preset.tonalAdjustments.saturation,
+                value: tonalBinding(\.saturation),
                 range: 0.0...2.0,
                 resetValue: 1.0,
                 format: { String(format: "%.2f", $0) }
             )
+        }
+    }
+
+    // MARK: - Interactive RGB + Master Tone Curves
+
+    private var toneCurvesContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if viewModel.showToolHints {
+                GuideCallout(
+                    text: "Drag any control point to sculpt contrast or lift shadows for a matte film look. Double-click a point to reset it.",
+                    accent: StudioTheme.cyanPulse
+                )
+            }
+            ToneCurveEditorView(
+                curves: Binding(
+                    get: { viewModel.activeTonalAdjustments.toneCurves },
+                    set: { viewModel.activeTonalAdjustments.toneCurves = $0 }
+                ),
+                histogram: viewModel.previewHistogram
+            )
+        }
+    }
+
+    // MARK: - 6-Band HSL Selective Color Mixer
+
+    private var hslMixerContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if viewModel.showToolHints {
+                GuideCallout(
+                    text: "Target one color family at a time—e.g. deepen Blue skies, warm Orange skin tones, or mute Neon Greens.",
+                    accent: StudioTheme.fujiEmerald
+                )
+            }
+
+            HStack(spacing: 5) {
+                ForEach(HSLColorBand.allCases) { band in
+                    let isSelected = selectedHSLBand == band
+                    let isModified = !viewModel.activeTonalAdjustments.hslMixer[band].isIdentity
+                    Button {
+                        withAnimation(StudioTheme.quickSpring) {
+                            selectedHSLBand = band
+                        }
+                    } label: {
+                        VStack(spacing: 3) {
+                            Circle()
+                                .fill(hslSwatchColor(for: band))
+                                .frame(width: isSelected ? 18 : 14, height: isSelected ? 18 : 14)
+                                .overlay(
+                                    Circle().stroke(isSelected ? Color.white : Color.white.opacity(0.25), lineWidth: isSelected ? 2 : 0.75)
+                                )
+                            Circle()
+                                .fill(isModified ? StudioTheme.amberGlow : Color.clear)
+                                .frame(width: 4, height: 4)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.plain)
+                    .help(band.displayName)
+                }
+            }
+
+            HStack {
+                Text(selectedHSLBand.displayName)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(hslSwatchColor(for: selectedHSLBand))
+                Spacer()
+                if !viewModel.activeTonalAdjustments.hslMixer[selectedHSLBand].isIdentity {
+                    Button("Reset \(selectedHSLBand.displayName)") {
+                        viewModel.activeTonalAdjustments.hslMixer[selectedHSLBand] = .neutral
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2)
+                }
+            }
+
+            FluidSlider(
+                title: "Hue Shift",
+                value: Binding(
+                    get: { viewModel.activeTonalAdjustments.hslMixer[selectedHSLBand].hue },
+                    set: { viewModel.activeTonalAdjustments.hslMixer[selectedHSLBand].hue = $0 }
+                ),
+                range: -1.0...1.0,
+                resetValue: 0.0,
+                accent: hslSwatchColor(for: selectedHSLBand),
+                format: { String(format: "%+.0f°", $0 * 36) }
+            )
+            FluidSlider(
+                title: "Saturation",
+                value: Binding(
+                    get: { viewModel.activeTonalAdjustments.hslMixer[selectedHSLBand].saturation },
+                    set: { viewModel.activeTonalAdjustments.hslMixer[selectedHSLBand].saturation = $0 }
+                ),
+                range: -1.0...1.0,
+                resetValue: 0.0,
+                accent: hslSwatchColor(for: selectedHSLBand),
+                format: { String(format: "%+.0f%%", $0 * 100) }
+            )
+            FluidSlider(
+                title: "Luminance",
+                value: Binding(
+                    get: { viewModel.activeTonalAdjustments.hslMixer[selectedHSLBand].luminance },
+                    set: { viewModel.activeTonalAdjustments.hslMixer[selectedHSLBand].luminance = $0 }
+                ),
+                range: -1.0...1.0,
+                resetValue: 0.0,
+                accent: hslSwatchColor(for: selectedHSLBand),
+                format: { String(format: "%+.0f%%", $0 * 100) }
+            )
+        }
+    }
+
+    private func hslSwatchColor(for band: HSLColorBand) -> Color {
+        switch band {
+        case .red: return Color(red: 0.96, green: 0.30, blue: 0.28)
+        case .orange: return Color(red: 0.98, green: 0.58, blue: 0.20)
+        case .yellow: return Color(red: 0.96, green: 0.84, blue: 0.24)
+        case .green: return Color(red: 0.26, green: 0.82, blue: 0.46)
+        case .blue: return Color(red: 0.28, green: 0.62, blue: 0.98)
+        case .purple: return Color(red: 0.72, green: 0.40, blue: 0.96)
         }
     }
 
@@ -472,7 +700,7 @@ struct DarkroomInspectorView: View {
                 title: "Structure / Clarity",
                 hint: "Snapseed-style texture punch (+ crisp depth, − soft dream glow).",
                 showHint: viewModel.showToolHints,
-                value: $viewModel.preset.tonalAdjustments.clarity,
+                value: tonalBinding(\.clarity),
                 range: -1.0...1.0,
                 resetValue: 0.0,
                 accent: StudioTheme.cyanPulse,
@@ -480,9 +708,9 @@ struct DarkroomInspectorView: View {
             )
             FluidSlider(
                 title: "Sharpening",
-                hint: "Crisps fine edges without adding color speckle.",
+                hint: "Crisps fine edges without adding color speckle. Zoom in (⌘+) to inspect.",
                 showHint: viewModel.showToolHints,
-                value: $viewModel.preset.tonalAdjustments.sharpness,
+                value: tonalBinding(\.sharpness),
                 range: 0.0...1.0,
                 resetValue: 0.0,
                 accent: StudioTheme.cyanPulse,
@@ -492,7 +720,7 @@ struct DarkroomInspectorView: View {
                 title: "Halation / Bloom",
                 hint: "Warm analog red-orange glow around bright lamps & highlights.",
                 showHint: viewModel.showToolHints,
-                value: $viewModel.preset.tonalAdjustments.halation,
+                value: tonalBinding(\.halation),
                 range: 0.0...1.0,
                 resetValue: 0.0,
                 accent: StudioTheme.amberGlow,
@@ -502,12 +730,126 @@ struct DarkroomInspectorView: View {
                 title: "Lens Vignette",
                 hint: "Subtly darkens corners to draw the eye to your subject.",
                 showHint: viewModel.showToolHints,
-                value: $viewModel.preset.tonalAdjustments.vignette,
+                value: tonalBinding(\.vignette),
                 range: 0.0...1.0,
                 resetValue: 0.0,
                 accent: StudioTheme.amberGlow,
                 format: { String(format: "%.0f%%", $0 * 100) }
             )
+        }
+    }
+
+    // MARK: - Light Leaks, Analog Dust & 90s Quartz LED Date
+
+    private var analogFXContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if viewModel.showToolHints {
+                GuideCallout(
+                    text: "Add organic 35mm light leaks, vintage negative dust, or a glowing 90s point-and-shoot Quartz LED date burn.",
+                    accent: StudioTheme.amberGlow
+                )
+            }
+
+            HStack {
+                Text("Light Leak Style")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Picker("Leak Style", selection: Binding(
+                    get: { viewModel.activeAnalogOverlays.lightLeakStyle },
+                    set: { viewModel.activeAnalogOverlays.lightLeakStyle = $0 }
+                )) {
+                    ForEach(LightLeakStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+            }
+
+            FluidSlider(
+                title: "Light Leak Intensity",
+                value: Binding(
+                    get: { viewModel.activeAnalogOverlays.lightLeakIntensity },
+                    set: { viewModel.activeAnalogOverlays.lightLeakIntensity = $0 }
+                ),
+                range: 0.0...1.0,
+                resetValue: 0.0,
+                accent: StudioTheme.amberGlow,
+                format: { String(format: "%.0f%%", $0 * 100) }
+            )
+
+            FluidSlider(
+                title: "Analog Dust & Scratches",
+                value: Binding(
+                    get: { viewModel.activeAnalogOverlays.dustIntensity },
+                    set: { viewModel.activeAnalogOverlays.dustIntensity = $0 }
+                ),
+                range: 0.0...1.0,
+                resetValue: 0.0,
+                accent: StudioTheme.cyanPulse,
+                format: { String(format: "%.0f%%", $0 * 100) }
+            )
+
+            if !viewModel.activeAnalogOverlays.isIdentity {
+                HStack {
+                    Text("Seed #\(viewModel.activeAnalogOverlays.seed)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Shuffle Pattern") {
+                        viewModel.activeAnalogOverlays.seed = Int.random(in: 1...9999)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+
+            Divider().opacity(0.3)
+
+            Toggle("90s Quartz LED Date Stamp", isOn: Binding(
+                get: { viewModel.activeQuartzDate.enabled },
+                set: { viewModel.activeQuartzDate.enabled = $0 }
+            ))
+            .font(.system(size: 12, weight: .semibold))
+
+            if viewModel.activeQuartzDate.enabled {
+                HStack {
+                    Picker("LED Color", selection: Binding(
+                        get: { viewModel.activeQuartzDate.color },
+                        set: { viewModel.activeQuartzDate.color = $0 }
+                    )) {
+                        ForEach(QuartzDateColor.allCases, id: \.self) { c in
+                            Text(c.displayName).tag(c)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                }
+
+                Picker("Format", selection: Binding(
+                    get: { viewModel.activeQuartzDate.format },
+                    set: { viewModel.activeQuartzDate.format = $0 }
+                )) {
+                    ForEach(QuartzDateFormat.allCases, id: \.self) { f in
+                        Text(f.displayName).tag(f)
+                    }
+                }
+                .controlSize(.small)
+
+                FluidSlider(
+                    title: "LED Glow Bloom",
+                    value: Binding(
+                        get: { viewModel.activeQuartzDate.glowIntensity },
+                        set: { viewModel.activeQuartzDate.glowIntensity = $0 }
+                    ),
+                    range: 0.0...1.0,
+                    resetValue: 0.72,
+                    accent: StudioTheme.amberGlow,
+                    format: { String(format: "%.0f%%", $0 * 100) }
+                )
+            }
         }
     }
 
@@ -525,14 +867,17 @@ struct DarkroomInspectorView: View {
             HStack {
                 ColorPicker("Highlights Tint", selection: highlightTintBinding, supportsOpacity: false)
                 Spacer()
-                TextField("#FFD199", text: $viewModel.preset.tonalAdjustments.splitToneHighlightHex)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption.monospaced())
-                    .frame(width: 78)
+                TextField("#FFD199", text: Binding(
+                    get: { viewModel.activeTonalAdjustments.splitToneHighlightHex },
+                    set: { viewModel.activeTonalAdjustments.splitToneHighlightHex = $0 }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .font(.caption.monospaced())
+                .frame(width: 78)
             }
             FluidSlider(
                 title: "Highlight Strength",
-                value: $viewModel.preset.tonalAdjustments.splitToneHighlightStrength,
+                value: tonalBinding(\.splitToneHighlightStrength),
                 range: 0.0...1.0,
                 resetValue: 0.0,
                 format: { String(format: "%.0f%%", $0 * 100) }
@@ -543,14 +888,17 @@ struct DarkroomInspectorView: View {
             HStack {
                 ColorPicker("Shadows Tint", selection: shadowTintBinding, supportsOpacity: false)
                 Spacer()
-                TextField("#4A7C89", text: $viewModel.preset.tonalAdjustments.splitToneShadowHex)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption.monospaced())
-                    .frame(width: 78)
+                TextField("#4A7C89", text: Binding(
+                    get: { viewModel.activeTonalAdjustments.splitToneShadowHex },
+                    set: { viewModel.activeTonalAdjustments.splitToneShadowHex = $0 }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .font(.caption.monospaced())
+                .frame(width: 78)
             }
             FluidSlider(
                 title: "Shadow Strength",
-                value: $viewModel.preset.tonalAdjustments.splitToneShadowStrength,
+                value: tonalBinding(\.splitToneShadowStrength),
                 range: 0.0...1.0,
                 resetValue: 0.0,
                 format: { String(format: "%.0f%%", $0 * 100) }
@@ -654,19 +1002,26 @@ struct DarkroomInspectorView: View {
         }
     }
 
-    // MARK: - Split-Tone Color Bindings
+    // MARK: - Helpers & Color Bindings
+
+    private func tonalBinding(_ keyPath: WritableKeyPath<TonalAdjustments, Double>) -> Binding<Double> {
+        Binding(
+            get: { viewModel.activeTonalAdjustments[keyPath: keyPath] },
+            set: { viewModel.activeTonalAdjustments[keyPath: keyPath] = $0 }
+        )
+    }
 
     private var highlightTintBinding: Binding<Color> {
         Binding(
-            get: { viewModel.color(from: viewModel.preset.tonalAdjustments.splitToneHighlightHex, fallback: RGBAColor(red: 1, green: 0.82, blue: 0.6)) },
-            set: { viewModel.preset.tonalAdjustments.splitToneHighlightHex = viewModel.hexString(from: $0, includeAlpha: false) }
+            get: { viewModel.color(from: viewModel.activeTonalAdjustments.splitToneHighlightHex, fallback: RGBAColor(red: 1, green: 0.82, blue: 0.6)) },
+            set: { viewModel.activeTonalAdjustments.splitToneHighlightHex = viewModel.hexString(from: $0, includeAlpha: false) }
         )
     }
 
     private var shadowTintBinding: Binding<Color> {
         Binding(
-            get: { viewModel.color(from: viewModel.preset.tonalAdjustments.splitToneShadowHex, fallback: RGBAColor(red: 0.29, green: 0.49, blue: 0.54)) },
-            set: { viewModel.preset.tonalAdjustments.splitToneShadowHex = viewModel.hexString(from: $0, includeAlpha: false) }
+            get: { viewModel.color(from: viewModel.activeTonalAdjustments.splitToneShadowHex, fallback: RGBAColor(red: 0.29, green: 0.49, blue: 0.54)) },
+            set: { viewModel.activeTonalAdjustments.splitToneShadowHex = viewModel.hexString(from: $0, includeAlpha: false) }
         )
     }
 }

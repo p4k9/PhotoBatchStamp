@@ -5,6 +5,7 @@ struct InspectorView: View {
     @Bindable var viewModel: PhotoBatchViewModel
     @State private var isShowingSavePresetField = false
     @State private var newPresetName = ""
+    @State private var expandContactSheet = false
 
     var body: some View {
         ScrollView {
@@ -128,33 +129,78 @@ struct InspectorView: View {
                 .help("Import preset JSON…")
             }
 
-            HStack(spacing: 6) {
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                spacing: 6
+            ) {
                 Button("Polaroid") {
-                    withAnimation(StudioTheme.quickSpring) {
-                        viewModel.applyPreset(.polaroidClassic)
-                    }
+                    withAnimation(StudioTheme.quickSpring) { viewModel.applyPreset(.polaroidClassic) }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .frame(maxWidth: .infinity)
 
                 Button("Blur Mat") {
-                    withAnimation(StudioTheme.quickSpring) {
-                        viewModel.applyPreset(.galleryBlurMat)
-                    }
+                    withAnimation(StudioTheme.quickSpring) { viewModel.applyPreset(.galleryBlurMat) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .frame(maxWidth: .infinity)
+
+                Button("35mm Strip") {
+                    withAnimation(StudioTheme.quickSpring) { viewModel.applyPreset(.filmStrip35mm) }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .frame(maxWidth: .infinity)
+
+                Button("Museum Mat") {
+                    withAnimation(StudioTheme.quickSpring) { viewModel.applyPreset(.museumArchival) }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .frame(maxWidth: .infinity)
 
                 Button("Burned-In") {
-                    withAnimation(StudioTheme.quickSpring) {
-                        viewModel.applyPreset(.burnedInOptical)
-                    }
+                    withAnimation(StudioTheme.quickSpring) { viewModel.applyPreset(.burnedInOptical) }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .frame(maxWidth: .infinity)
+            }
+
+            // 1-Click Instant Camera Aspect Locks (auto-crop + authentic frame ratios)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Instant Camera Locks")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                    spacing: 5
+                ) {
+                    ForEach(InstantFrameFormat.allCases) { format in
+                        Button {
+                            withAnimation(StudioTheme.quickSpring) {
+                                viewModel.applyInstantFrameFormat(format)
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "camera.aperture")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(StudioTheme.amberGlow)
+                                Text(format.displayName)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 5)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                        .help(format.subtitle)
+                    }
+                }
             }
 
             // Quick film simulation selector right inside Stamp Mode
@@ -388,6 +434,104 @@ struct InspectorView: View {
                     ColorPicker("Keyline Color", selection: blurKeylineColorBinding, supportsOpacity: false)
                     Spacer()
                     TextField("#E6E3DC", text: $viewModel.preset.blurMatFrame.keylineColorHex)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .frame(width: 82)
+                }
+
+            case .filmStripFrame:
+                if viewModel.showToolHints {
+                    GuideCallout(text: "Authentic 35mm celluloid frame with sprocket holes, auto-incrementing roll numbers, and film-stock edge markings.")
+                }
+
+                Toggle("Sprocket Perforations", isOn: $viewModel.preset.filmStripFrame.showSprockets)
+                    .font(.system(size: 12))
+                Toggle("Amber Edge Markings", isOn: $viewModel.preset.filmStripFrame.showEdgeMarkings)
+                    .font(.system(size: 12))
+
+                Stepper(
+                    "Start Frame #\(viewModel.preset.filmStripFrame.frameNumber)",
+                    value: $viewModel.preset.filmStripFrame.frameNumber,
+                    in: 1...99
+                )
+                .font(.system(size: 12))
+
+                FluidSlider(
+                    title: "Celluloid Rail Height",
+                    value: Binding(
+                        get: { Double(viewModel.preset.filmStripFrame.railHeightRatio) },
+                        set: { viewModel.preset.filmStripFrame.railHeightRatio = CGFloat($0) }
+                    ),
+                    range: 0.08...0.24,
+                    resetValue: 0.145,
+                    accent: StudioTheme.amberGlow,
+                    format: { String(format: "%.1f%%", $0 * 100) }
+                )
+
+                HStack {
+                    ColorPicker("Film Base", selection: filmBaseColorBinding, supportsOpacity: false)
+                    Spacer()
+                    TextField("#111113", text: $viewModel.preset.filmStripFrame.filmBaseColorHex)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .frame(width: 82)
+                }
+                HStack {
+                    ColorPicker("Edge Ink", selection: filmMarkingColorBinding, supportsOpacity: false)
+                    Spacer()
+                    TextField("#F2A83B", text: $viewModel.preset.filmStripFrame.markingColorHex)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .frame(width: 82)
+                }
+
+            case .museumMatFrame:
+                if viewModel.showToolHints {
+                    GuideCallout(text: "Archival double-bevel museum mat with generous paper margins and a realistic recessed window shadow.")
+                }
+
+                FluidSlider(
+                    title: "Archival Outer Mat",
+                    value: Binding(
+                        get: { Double(viewModel.preset.museumMatFrame.outerMatRatio) },
+                        set: { viewModel.preset.museumMatFrame.outerMatRatio = CGFloat($0) }
+                    ),
+                    range: 0.04...0.26,
+                    resetValue: 0.14,
+                    accent: StudioTheme.cyanPulse,
+                    format: { String(format: "%.1f%%", $0 * 100) }
+                )
+                FluidSlider(
+                    title: "Inner Bevel Width",
+                    value: Binding(
+                        get: { Double(viewModel.preset.museumMatFrame.innerBevelRatio) },
+                        set: { viewModel.preset.museumMatFrame.innerBevelRatio = CGFloat($0) }
+                    ),
+                    range: 0.0...0.045,
+                    resetValue: 0.014,
+                    accent: StudioTheme.cyanPulse,
+                    format: { String(format: "%.1f%%", $0 * 100) }
+                )
+                FluidSlider(
+                    title: "Recessed Inner Shadow",
+                    value: $viewModel.preset.museumMatFrame.recessShadowStrength,
+                    range: 0.0...1.0,
+                    resetValue: 0.55,
+                    accent: StudioTheme.amberGlow,
+                    format: { String(format: "%.0f%%", $0 * 100) }
+                )
+                HStack {
+                    ColorPicker("Mat Paper", selection: museumMatColorBinding, supportsOpacity: false)
+                    Spacer()
+                    TextField("#F6F4EF", text: $viewModel.preset.museumMatFrame.matColorHex)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .frame(width: 82)
+                }
+                HStack {
+                    ColorPicker("Bevel Cut", selection: museumBevelColorBinding, supportsOpacity: false)
+                    Spacer()
+                    TextField("#DFD9CD", text: $viewModel.preset.museumMatFrame.bevelColorHex)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption.monospaced())
                         .frame(width: 82)
@@ -789,6 +933,55 @@ struct InspectorView: View {
                 .tint(StudioTheme.amberGlow)
                 .controlSize(.large)
                 .disabled(exportCount == 0 || viewModel.isExporting)
+
+                Divider().opacity(0.3).padding(.vertical, 2)
+
+                // Darkroom Contact Sheet / Proof Grid Exporter
+                DisclosureGroup(isExpanded: $expandContactSheet) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("Grid", selection: $viewModel.contactSheetOptions.gridLayout) {
+                            ForEach(ContactSheetGridLayout.allCases, id: \.self) { grid in
+                                Text(grid.displayName).tag(grid)
+                            }
+                        }
+                        .controlSize(.small)
+
+                        Picker("Paper", selection: $viewModel.contactSheetOptions.background) {
+                            ForEach(ContactSheetBackground.allCases, id: \.self) { bg in
+                                Text(bg.displayName).tag(bg)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .controlSize(.small)
+
+                        TextField("Sheet Title", text: $viewModel.contactSheetOptions.sheetTitle)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption.monospaced())
+
+                        HStack(spacing: 12) {
+                            Toggle("Frame #", isOn: $viewModel.contactSheetOptions.showFrameNumbers)
+                            Toggle("EXIF", isOn: $viewModel.contactSheetOptions.showExifCaptions)
+                        }
+                        .font(.caption)
+
+                        Button {
+                            viewModel.presentExportContactSheetPanelAndRun()
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Label("Export Contact Sheet…", systemImage: "square.grid.3x3")
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .disabled(exportCount == 0 || viewModel.isExporting)
+                    }
+                    .padding(.top, 6)
+                } label: {
+                    Label("Contact Sheet / Proof Grid", systemImage: "square.grid.3x3")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
             }
             .padding(.top, 2)
         }
@@ -842,10 +1035,40 @@ struct InspectorView: View {
         )
     }
 
+    private var filmBaseColorBinding: Binding<Color> {
+        Binding(
+            get: { viewModel.color(from: viewModel.preset.filmStripFrame.filmBaseColorHex, fallback: RGBAColor(red: 0.067, green: 0.067, blue: 0.075, alpha: 1.0)) },
+            set: { viewModel.preset.filmStripFrame.filmBaseColorHex = viewModel.hexString(from: $0, includeAlpha: false) }
+        )
+    }
+
+    private var filmMarkingColorBinding: Binding<Color> {
+        Binding(
+            get: { viewModel.color(from: viewModel.preset.filmStripFrame.markingColorHex, fallback: RGBAColor(red: 0.95, green: 0.66, blue: 0.23, alpha: 1.0)) },
+            set: { viewModel.preset.filmStripFrame.markingColorHex = viewModel.hexString(from: $0, includeAlpha: false) }
+        )
+    }
+
+    private var museumMatColorBinding: Binding<Color> {
+        Binding(
+            get: { viewModel.color(from: viewModel.preset.museumMatFrame.matColorHex, fallback: RGBAColor(red: 0.965, green: 0.957, blue: 0.937, alpha: 1.0)) },
+            set: { viewModel.preset.museumMatFrame.matColorHex = viewModel.hexString(from: $0, includeAlpha: false) }
+        )
+    }
+
+    private var museumBevelColorBinding: Binding<Color> {
+        Binding(
+            get: { viewModel.color(from: viewModel.preset.museumMatFrame.bevelColorHex, fallback: RGBAColor(red: 0.875, green: 0.85, blue: 0.80, alpha: 1.0)) },
+            set: { viewModel.preset.museumMatFrame.bevelColorHex = viewModel.hexString(from: $0, includeAlpha: false) }
+        )
+    }
+
     private func placementTitle(for placement: StampPlacement) -> String {
         switch placement {
         case .borderFrame: return "Polaroid Frame"
         case .blurMatFrame: return "Blur Mat Frame"
+        case .filmStripFrame: return "35mm Film Strip"
+        case .museumMatFrame: return "Museum Double-Bevel Mat"
         case .burnedIn: return "Optical Burn-In"
         }
     }
@@ -854,6 +1077,8 @@ struct InspectorView: View {
         switch placement {
         case .borderFrame: return "photo.artframe"
         case .blurMatFrame: return "rectangle.inset.filled"
+        case .filmStripFrame: return "film"
+        case .museumMatFrame: return "square.on.square.dashed"
         case .burnedIn: return "sparkles"
         }
     }

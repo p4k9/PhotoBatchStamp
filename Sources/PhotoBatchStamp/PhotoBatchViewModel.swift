@@ -27,6 +27,12 @@ final class PhotoBatchViewModel {
     var isPickingWhiteBalance: Bool = false
     /// Toggles concise plain-English helper hints under tools so new users understand each control effortlessly.
     var showToolHints: Bool = true
+    /// Controls whether Darkroom controls edit the batch preset or only the currently selected photo.
+    var darkroomEditScope: DarkroomEditScope = .batch
+
+    /// Smooth canvas zoom (`1.0` = fit to window, up to `4.0` = 400% localized inspection).
+    var canvasZoom: CGFloat = 1.0
+    var canvasPanOffset: CGSize = .zero
 
     var items: [PhotoItem] = []
     var filmstripFilter: FilmstripFilter = .all
@@ -35,9 +41,17 @@ final class PhotoBatchViewModel {
             if selectedItemID != oldValue {
                 isCropping = false
                 isPickingWhiteBalance = false
+                canvasZoom = 1.0
+                canvasPanOffset = .zero
                 uncroppedPreviewImage = nil
                 originalPreviewImage = nil
                 darkroomPhotoImage = nil
+                // Automatically show per-photo scope if switching onto a photo that has custom darkroom overrides
+                if let item = selectedItem, item.perPhotoDarkroom != nil {
+                    darkroomEditScope = .singlePhoto
+                } else if darkroomEditScope == .singlePhoto && selectedItem?.perPhotoDarkroom == nil {
+                    darkroomEditScope = .batch
+                }
                 syncDraftCropFromSelected()
                 schedulePreviewRender(immediate: true)
             }
@@ -56,6 +70,7 @@ final class PhotoBatchViewModel {
     }
 
     var exportOptions: ExportOptions = ExportOptions()
+    var contactSheetOptions: ContactSheetOptions = ContactSheetOptions()
     var exportPickedOnly: Bool = false
 
     // MARK: - Preview & Comparison State
@@ -107,13 +122,14 @@ final class PhotoBatchViewModel {
     @ObservationIgnored private let autoCropper = AIAutoCropper()
     @ObservationIgnored private let adjustmentPipeline = ImageAdjustmentPipeline()
     @ObservationIgnored private let exporter = BatchExporter()
+    @ObservationIgnored private let contactSheetExporter = ContactSheetExporter()
     @ObservationIgnored private let presetStore = PresetStore()
     @ObservationIgnored private let exifReader = ExifReader()
     @ObservationIgnored private let formatter = ExifFormatter()
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var autoCropTask: Task<Void, Never>?
     @ObservationIgnored private var exportTask: Task<Void, Never>?
-    @ObservationIgnored private var cachedPreviewSource: (url: URL, image: CIImage)?
+    @ObservationIgnored private var cachedPreviewSource: (url: URL, maxPixelSize: Int, image: CIImage)?
 
     struct CopiedEdits: Equatable {
         let preset: BatchEditPreset
@@ -235,10 +251,215 @@ final class PhotoBatchViewModel {
     }
 
     var effectiveGrainAmount: Double {
-        if let explicit = preset.filmGrainAmount {
+        if let explicit = activeFilmGrainAmount {
             return explicit
         }
-        return FilmFilterProcessor.defaultGrainAmount(for: preset.filmFilter) * preset.filmFilterIntensity
+        return FilmFilterProcessor.defaultGrainAmount(for: activeFilmFilter) * activeFilmFilterIntensity
+    }
+
+    // MARK: - Scoped Darkroom Accessors (All Photos vs This Photo Only)
+
+    var selectedPhotoHasDarkroomOverride: Bool {
+        selectedItem?.perPhotoDarkroom != nil
+    }
+
+    var activeTonalAdjustments: TonalAdjustments {
+        get {
+            if let override = selectedItem?.perPhotoDarkroom {
+                return override.tonalAdjustments
+            }
+            return preset.tonalAdjustments
+        }
+        set {
+            updateScopedDarkroom { target in
+                target.tonalAdjustments = newValue
+            }
+        }
+    }
+
+    var activeFilmFilter: FilmStyleFilter {
+        get {
+            if let override = selectedItem?.perPhotoDarkroom {
+                return override.filmFilter
+            }
+            return preset.filmFilter
+        }
+        set {
+            updateScopedDarkroom(immediate: true) { target in
+                target.filmFilter = newValue
+            }
+        }
+    }
+
+    var activeFilmFilterIntensity: Double {
+        get {
+            if let override = selectedItem?.perPhotoDarkroom {
+                return override.filmFilterIntensity
+            }
+            return preset.filmFilterIntensity
+        }
+        set {
+            updateScopedDarkroom { target in
+                target.filmFilterIntensity = newValue
+            }
+        }
+    }
+
+    var activeFilmGrainAmount: Double? {
+        get {
+            if let override = selectedItem?.perPhotoDarkroom {
+                return override.filmGrainAmount
+            }
+            return preset.filmGrainAmount
+        }
+        set {
+            updateScopedDarkroom { target in
+                target.filmGrainAmount = newValue
+            }
+        }
+    }
+
+    var activeAnalogOverlays: AnalogOverlayOptions {
+        get {
+            if let override = selectedItem?.perPhotoDarkroom {
+                return override.analogOverlays
+            }
+            return preset.analogOverlays
+        }
+        set {
+            updateScopedDarkroom { target in
+                target.analogOverlays = newValue
+            }
+        }
+    }
+
+    var activeQuartzDate: QuartzDateOptions {
+        get {
+            if let override = selectedItem?.perPhotoDarkroom {
+                return override.quartzDate
+            }
+            return preset.quartzDate
+        }
+        set {
+            updateScopedDarkroom(immediate: true) { target in
+                target.quartzDate = newValue
+            }
+        }
+    }
+
+    private func updateScopedDarkroom(immediate: Bool = false, _ mutate: (inout PerPhotoDarkroomOverride) -> Void) {
+        if darkroomEditScope == .singlePhoto, let idx = selectedItemIndex {
+            let now = Date()
+            if !isApplyingHistory && now.timeIntervalSince(lastCoalescedPresetChangeTime) > 0.45 {
+                pushUndoCheckpoint()
+            }
+            lastCoalescedPresetChangeTime = now
+            var current = items[idx].perPhotoDarkroom ?? PerPhotoDarkroomOverride(copying: preset)
+            mutate(&current)
+            items[idx].perPhotoDarkroom = current
+            schedulePreviewRender(immediate: immediate)
+        } else {
+            // Batch scope updates the shared preset (and syncs selected photo override if one was active)
+            var current = PerPhotoDarkroomOverride(copying: preset)
+            mutate(&current)
+            preset.tonalAdjustments = current.tonalAdjustments
+            preset.filmFilter = current.filmFilter
+            preset.filmFilterIntensity = current.filmFilterIntensity
+            preset.filmGrainAmount = current.filmGrainAmount
+            preset.analogOverlays = current.analogOverlays
+            preset.quartzDate = current.quartzDate
+            if let idx = selectedItemIndex, items[idx].perPhotoDarkroom != nil {
+                items[idx].perPhotoDarkroom = nil
+            }
+        }
+    }
+
+    func clearSelectedPhotoDarkroomOverride() {
+        guard let idx = selectedItemIndex, items[idx].perPhotoDarkroom != nil else { return }
+        pushUndoCheckpoint()
+        items[idx].perPhotoDarkroom = nil
+        darkroomEditScope = .batch
+        statusBanner = "Cleared per-photo darkroom override — now using batch look."
+        schedulePreviewRender(immediate: true)
+    }
+
+    func syncSelectedDarkroomOverrideToBatch() {
+        guard let idx = selectedItemIndex, let override = items[idx].perPhotoDarkroom else { return }
+        pushUndoCheckpoint()
+        isApplyingHistory = true
+        preset.tonalAdjustments = override.tonalAdjustments
+        preset.filmFilter = override.filmFilter
+        preset.filmFilterIntensity = override.filmFilterIntensity
+        preset.filmGrainAmount = override.filmGrainAmount
+        preset.analogOverlays = override.analogOverlays
+        preset.quartzDate = override.quartzDate
+        items[idx].perPhotoDarkroom = nil
+        isApplyingHistory = false
+        darkroomEditScope = .batch
+        statusBanner = "Synced this photo's darkroom look to all photos in batch."
+        schedulePreviewRender(immediate: true)
+    }
+
+    // MARK: - Darkroom Zoom & Pan Controls
+
+    func setCanvasZoom(_ zoom: CGFloat) {
+        let clamped = max(1.0, min(4.0, zoom))
+        let crossedHiResThreshold = (canvasZoom <= 1.25 && clamped > 1.25)
+        canvasZoom = clamped
+        if clamped <= 1.01 {
+            canvasZoom = 1.0
+            canvasPanOffset = .zero
+        }
+        if crossedHiResThreshold {
+            schedulePreviewRender(immediate: true)
+        }
+    }
+
+    func zoomInCanvas() {
+        let steps: [CGFloat] = [1.0, 1.5, 2.0, 3.0, 4.0]
+        if let next = steps.first(where: { $0 > canvasZoom + 0.05 }) {
+            setCanvasZoom(next)
+        } else {
+            setCanvasZoom(4.0)
+        }
+    }
+
+    func zoomOutCanvas() {
+        let steps: [CGFloat] = [1.0, 1.5, 2.0, 3.0, 4.0]
+        if let prev = steps.last(where: { $0 < canvasZoom - 0.05 }) {
+            setCanvasZoom(prev)
+        } else {
+            setCanvasZoom(1.0)
+        }
+    }
+
+    func resetCanvasZoom() {
+        canvasZoom = 1.0
+        canvasPanOffset = .zero
+    }
+
+    // MARK: - 1-Click Instant Camera Aspect Locks
+
+    func applyInstantFrameFormat(_ format: InstantFrameFormat) {
+        pushUndoCheckpoint()
+        isCropping = false
+        isApplyingHistory = true
+        preset.placement = .borderFrame
+        preset.borderFrame = format.borderOptions
+
+        if let idx = selectedItemIndex {
+            let item = items[idx]
+            let rawSize = item.pixelSize ?? previewOutputDimensions ?? CGSize(width: 3, height: 2)
+            let turns = (preset.rotation.normalizedQuarterTurns + item.perPhotoQuarterTurns) % 4
+            let orientedSize = (abs(turns) % 2 == 1)
+                ? CGSize(width: rawSize.height, height: rawSize.width)
+                : rawSize
+            items[idx].perPhotoCrop = format.centeredNormalizedCrop(for: orientedSize)
+            syncDraftCropFromSelected()
+        }
+        isApplyingHistory = false
+        schedulePreviewRender(immediate: true)
+        statusBanner = "Applied \(format.displayName) — \(format.subtitle)."
     }
 
     var activePreviewImage: NSImage? {
@@ -250,9 +471,9 @@ final class PhotoBatchViewModel {
 
     var activeDarkroomEditCount: Int {
         var count = 0
-        let t = preset.tonalAdjustments
-        if preset.filmFilter != .none { count += 1 }
-        if preset.filmGrainAmount != nil { count += 1 }
+        let t = activeTonalAdjustments
+        if activeFilmFilter != .none { count += 1 }
+        if activeFilmGrainAmount != nil { count += 1 }
         if t.autoEnhance { count += 1 }
         if abs(t.exposureEV) > 1e-4 { count += 1 }
         if abs(t.brightness) > 1e-4 { count += 1 }
@@ -267,6 +488,10 @@ final class PhotoBatchViewModel {
         if t.halation > 1e-4 { count += 1 }
         if t.vignette > 1e-4 { count += 1 }
         if t.splitToneHighlightStrength > 1e-4 || t.splitToneShadowStrength > 1e-4 { count += 1 }
+        if !t.toneCurves.isIdentity { count += 1 }
+        if !t.hslMixer.isIdentity { count += 1 }
+        if !activeAnalogOverlays.isIdentity { count += 1 }
+        if activeQuartzDate.enabled { count += 1 }
         if !preset.rotation.isIdentity { count += 1 }
         if selectedPhotoHasCrop { count += 1 }
         return count
@@ -277,52 +502,60 @@ final class PhotoBatchViewModel {
         pushUndoCheckpoint()
         isApplyingHistory = true
         var tonal = TonalAdjustments.neutral
+        var chosenFilter: FilmStyleFilter = .none
+        var chosenIntensity: Double = 1.0
 
         switch look {
         case .balancedAuto:
             tonal.autoEnhance = true
             tonal.clarity = 0.18
             tonal.sharpness = 0.15
-            preset.filmFilter = .none
-            preset.filmFilterIntensity = 1.0
-            preset.filmGrainAmount = nil
 
         case .warmAnalog:
             tonal.vibrance = 0.12
             tonal.vignette = 0.22
-            preset.filmFilter = .kodakGold200
-            preset.filmFilterIntensity = 0.88
-            preset.filmGrainAmount = nil
+            chosenFilter = .kodakGold200
+            chosenIntensity = 0.88
 
         case .crispStreet:
             tonal.clarity = 0.36
             tonal.sharpness = 0.28
             tonal.blacks = -0.04
             tonal.vignette = 0.18
-            preset.filmFilter = .fujiClassicChrome
-            preset.filmFilterIntensity = 0.92
-            preset.filmGrainAmount = nil
+            chosenFilter = .fujiClassicChrome
+            chosenIntensity = 0.92
 
         case .moodyBW:
             tonal.clarity = 0.42
             tonal.sharpness = 0.30
             tonal.blacks = -0.06
             tonal.vignette = 0.28
-            preset.filmFilter = .fujiAcros
-            preset.filmFilterIntensity = 1.0
-            preset.filmGrainAmount = nil
+            chosenFilter = .fujiAcros
+            chosenIntensity = 1.0
 
         case .nightGlow:
             tonal.shadows = 0.18
             tonal.clarity = 0.20
             tonal.halation = 0.42
             tonal.vignette = 0.25
-            preset.filmFilter = .cinestill800T
-            preset.filmFilterIntensity = 0.90
+            chosenFilter = .cinestill800T
+            chosenIntensity = 0.90
+        }
+
+        if darkroomEditScope == .singlePhoto, let idx = selectedItemIndex {
+            var override = items[idx].perPhotoDarkroom ?? PerPhotoDarkroomOverride(copying: preset)
+            override.tonalAdjustments = tonal
+            override.filmFilter = chosenFilter
+            override.filmFilterIntensity = chosenIntensity
+            override.filmGrainAmount = nil
+            items[idx].perPhotoDarkroom = override
+        } else {
+            preset.tonalAdjustments = tonal
+            preset.filmFilter = chosenFilter
+            preset.filmFilterIntensity = chosenIntensity
             preset.filmGrainAmount = nil
         }
 
-        preset.tonalAdjustments = tonal
         isApplyingHistory = false
         schedulePreviewRender(immediate: true)
         statusBanner = "Applied \(look.title) — \(look.explanation)."
@@ -339,6 +572,8 @@ final class PhotoBatchViewModel {
             || !preset.tonalAdjustments.isIdentity
             || preset.filmFilter != .none
             || preset.filmGrainAmount != nil
+            || !preset.analogOverlays.isIdentity
+            || preset.quartzDate.enabled
             || preset.customDateOverride != nil {
             return true
         }
@@ -349,7 +584,8 @@ final class PhotoBatchViewModel {
             if item.perPhotoQuarterTurns % 4 != 0
                 || !item.perPhotoCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || (item.perPhotoCrop.map { !$0.isFullImage } ?? false)
-                || item.perPhotoDateOverride != nil {
+                || item.perPhotoDateOverride != nil
+                || item.perPhotoDarkroom != nil {
                 return true
             }
         }
@@ -366,6 +602,14 @@ final class PhotoBatchViewModel {
 
     func effectivePreset(for item: PhotoItem) -> BatchEditPreset {
         var effective = preset
+        if let darkroom = item.perPhotoDarkroom {
+            effective.tonalAdjustments = darkroom.tonalAdjustments
+            effective.filmFilter = darkroom.filmFilter
+            effective.filmFilterIntensity = darkroom.filmFilterIntensity
+            effective.filmGrainAmount = darkroom.filmGrainAmount
+            effective.analogOverlays = darkroom.analogOverlays
+            effective.quartzDate = darkroom.quartzDate
+        }
         if item.perPhotoQuarterTurns != 0 {
             effective.rotation.quarterTurns += item.perPhotoQuarterTurns
         }
@@ -378,6 +622,14 @@ final class PhotoBatchViewModel {
         let trimmedOverride = item.perPhotoCaption.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedOverride.isEmpty {
             effective.captionText = trimmedOverride
+        }
+        if let itemIdx = items.firstIndex(where: { $0.id == item.id }) {
+            if effective.placement == .filmStripFrame {
+                effective.filmStripFrame.frameNumber = max(1, effective.filmStripFrame.frameNumber + itemIdx)
+            }
+            if !effective.analogOverlays.isIdentity {
+                effective.analogOverlays.seed = effective.analogOverlays.seed &+ (itemIdx * 17)
+            }
         }
         return effective
     }
@@ -782,10 +1034,10 @@ final class PhotoBatchViewModel {
     func toggleAutoEnhance() {
         pushUndoCheckpoint()
         isApplyingHistory = true
-        preset.tonalAdjustments.autoEnhance.toggle()
+        let next = !activeTonalAdjustments.autoEnhance
+        updateScopedDarkroom(immediate: true) { $0.tonalAdjustments.autoEnhance = next }
         isApplyingHistory = false
-        schedulePreviewRender(immediate: true)
-        statusBanner = preset.tonalAdjustments.autoEnhance
+        statusBanner = next
             ? "Auto Enhance enabled."
             : "Auto Enhance disabled."
     }
@@ -804,11 +1056,12 @@ final class PhotoBatchViewModel {
 
         pushUndoCheckpoint()
         isApplyingHistory = true
-        preset.tonalAdjustments.temperatureDelta = deltas.temperatureDelta
-        preset.tonalAdjustments.tintDelta = deltas.tintDelta
+        updateScopedDarkroom(immediate: true) {
+            $0.tonalAdjustments.temperatureDelta = deltas.temperatureDelta
+            $0.tonalAdjustments.tintDelta = deltas.tintDelta
+        }
         isApplyingHistory = false
         isPickingWhiteBalance = false
-        schedulePreviewRender(immediate: true)
         statusBanner = String(
             format: "White balance neutralized (%+.0fK, Tint %+.0f).",
             deltas.temperatureDelta,
@@ -865,19 +1118,35 @@ final class PhotoBatchViewModel {
     func resetSelectedPhotoToOriginal() {
         pushUndoCheckpoint()
         isCropping = false
+        resetCanvasZoom()
         isApplyingHistory = true
+        if darkroomEditScope == .singlePhoto, let idx = selectedItemIndex {
+            items[idx].perPhotoDarkroom = PerPhotoDarkroomOverride()
+            items[idx].perPhotoQuarterTurns = 0
+            items[idx].perPhotoCrop = nil
+            items[idx].perPhotoCaption = ""
+            items[idx].perPhotoDateOverride = nil
+            isApplyingHistory = false
+            draftCropRect = .full
+            statusBanner = "Restored this photo to untouched original."
+            schedulePreviewRender(immediate: true)
+            return
+        }
         preset.rotation = .zero
         preset.crop = nil
         preset.tonalAdjustments = .neutral
         preset.filmFilter = .none
         preset.filmFilterIntensity = 1.0
         preset.filmGrainAmount = nil
+        preset.analogOverlays = .none
+        preset.quartzDate = .disabled
         preset.customDateOverride = nil
         if let idx = selectedItemIndex {
             items[idx].perPhotoQuarterTurns = 0
             items[idx].perPhotoCrop = nil
             items[idx].perPhotoCaption = ""
             items[idx].perPhotoDateOverride = nil
+            items[idx].perPhotoDarkroom = nil
         }
         isApplyingHistory = false
         draftCropRect = .full
@@ -896,6 +1165,8 @@ final class PhotoBatchViewModel {
         updated.filmFilter = preset.filmFilter
         updated.filmFilterIntensity = preset.filmFilterIntensity
         updated.filmGrainAmount = preset.filmGrainAmount
+        updated.analogOverlays = preset.analogOverlays
+        updated.quartzDate = preset.quartzDate
         updated.captionText = preset.captionText
         updated.showCaptureDate = preset.showCaptureDate
         updated.customDateOverride = preset.customDateOverride
@@ -1055,12 +1326,15 @@ final class PhotoBatchViewModel {
         let effective = effectivePreset(for: item)
         let url = item.url
         let exif = item.exif
-        let cachedCI: CIImage? = (cachedPreviewSource?.url == url) ? cachedPreviewSource?.image : nil
+        let targetMaxPixelSize = canvasZoom > 1.25 ? 2600 : 1600
+        let cachedCI: CIImage? = (cachedPreviewSource?.url == url && (cachedPreviewSource?.maxPixelSize ?? 0) >= targetMaxPixelSize)
+            ? cachedPreviewSource?.image
+            : nil
         let compositor = self.compositor
         let histogramCalc = self.histogramCalculator
         let pipeline = self.adjustmentPipeline
         let needsUncropped = self.isCropping
-        let needsOriginal = self.originalPreviewImage == nil
+        let needsOriginal = self.originalPreviewImage == nil || cachedCI == nil
 
         isRenderingPreview = true
 
@@ -1072,6 +1346,7 @@ final class PhotoBatchViewModel {
 
             let rendered: (
                 sourceCI: CIImage,
+                maxPixelSize: Int,
                 cgImage: CGImage,
                 darkroomCG: CGImage?,
                 originalCG: CGImage?,
@@ -1083,7 +1358,7 @@ final class PhotoBatchViewModel {
                 let sourceCI: CIImage
                 if let cachedCI {
                     sourceCI = cachedCI
-                } else if let downscaledCG = Self.loadDownscaledCGImage(for: url, maxPixelSize: 1600) {
+                } else if let downscaledCG = Self.loadDownscaledCGImage(for: url, maxPixelSize: targetMaxPixelSize) {
                     sourceCI = CIImage(cgImage: downscaledCG)
                 } else if let direct = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) {
                     sourceCI = direct
@@ -1098,6 +1373,7 @@ final class PhotoBatchViewModel {
                 }
 
                 let originalCG: CGImage? = needsOriginal ? compositor.renderCIImage(sourceCI) : nil
+                let effectiveDate = effective.customDateOverride ?? exif.captureDate
 
                 // Compute adjusted photo once for both live RGB histogram and border-free Darkroom preview.
                 let adjustedForDarkroom = pipeline.apply(
@@ -1107,7 +1383,10 @@ final class PhotoBatchViewModel {
                     tonalAdjustments: effective.tonalAdjustments,
                     filmFilter: effective.filmFilter,
                     filmFilterIntensity: effective.filmFilterIntensity,
-                    filmGrainAmount: effective.filmGrainAmount
+                    filmGrainAmount: effective.filmGrainAmount,
+                    analogOverlays: effective.analogOverlays,
+                    quartzDate: effective.quartzDate,
+                    captureDate: effectiveDate
                 )
                 let histogram = histogramCalc.compute(for: adjustedForDarkroom, binCount: 64)
                 let darkroomCG = compositor.renderCIImage(adjustedForDarkroom)
@@ -1121,19 +1400,22 @@ final class PhotoBatchViewModel {
                         tonalAdjustments: effective.tonalAdjustments,
                         filmFilter: effective.filmFilter,
                         filmFilterIntensity: effective.filmFilterIntensity,
-                        filmGrainAmount: effective.filmGrainAmount
+                        filmGrainAmount: effective.filmGrainAmount,
+                        analogOverlays: effective.analogOverlays,
+                        quartzDate: effective.quartzDate,
+                        captureDate: effectiveDate
                     )
                     uncroppedCG = compositor.renderCIImage(uncroppedCI)
                 }
 
-                return (sourceCI, cg, darkroomCG, originalCG, uncroppedCG, histogram, compositeResult.resolvedBlendMode, compositeResult.geometry.canvasSize)
+                return (sourceCI, targetMaxPixelSize, cg, darkroomCG, originalCG, uncroppedCG, histogram, compositeResult.resolvedBlendMode, compositeResult.geometry.canvasSize)
             }.value
 
             guard !Task.isCancelled else { return }
             self.isRenderingPreview = false
 
             if let rendered {
-                self.cachedPreviewSource = (url, rendered.sourceCI)
+                self.cachedPreviewSource = (url, rendered.maxPixelSize, rendered.sourceCI)
                 self.previewImage = NSImage(
                     cgImage: rendered.cgImage,
                     size: NSSize(width: rendered.cgImage.width, height: rendered.cgImage.height)
@@ -1299,6 +1581,70 @@ final class PhotoBatchViewModel {
 
     func cancelExport() {
         exportTask?.cancel()
+    }
+
+    func presentExportContactSheetPanelAndRun() {
+        let targets = itemsToExport
+        guard !targets.isEmpty, !isExporting else { return }
+
+        let panel = NSOpenPanel()
+        panel.title = "Export Contact Sheet"
+        panel.message = "Choose a destination folder for your darkroom contact sheet (\(targets.count) photo\(targets.count == 1 ? "" : "s"))."
+        panel.prompt = "Export Sheet"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+
+        guard panel.runModal() == .OK, let outputDirectory = panel.url else { return }
+
+        let inputs: [ContactSheetInput] = targets.map { item in
+            ContactSheetInput(
+                sourceURL: item.url,
+                metadata: item.exif,
+                preset: effectivePreset(for: item)
+            )
+        }
+        let options = contactSheetOptions
+        let sheetExporter = self.contactSheetExporter
+
+        isExporting = true
+        lastExportSummary = nil
+        exportProgress = BatchExportProgress(completedCount: 0, totalCount: 1, currentURL: targets.first?.url)
+        statusBanner = "Rendering contact sheet (\(options.gridLayout.displayName))…"
+
+        exportTask = Task {
+            let outcome: Result<[URL], Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    let urls = try sheetExporter.exportContactSheets(
+                        inputs: inputs,
+                        options: options,
+                        destinationDirectory: outputDirectory
+                    )
+                    return .success(urls)
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            await MainActor.run {
+                self.isExporting = false
+                switch outcome {
+                case .success(let urls):
+                    let results = urls.map {
+                        BatchItemResult(id: UUID(), sourceURL: $0, outputURL: $0, errorDescription: nil)
+                    }
+                    self.lastExportSummary = BatchExportSummary(
+                        outputDirectory: outputDirectory,
+                        results: results,
+                        cancelled: false
+                    )
+                    self.statusBanner = "Exported \(urls.count) contact sheet\(urls.count == 1 ? "" : "s") to \(outputDirectory.lastPathComponent)."
+                case .failure(let error):
+                    self.statusBanner = "Contact sheet export failed: \(error.localizedDescription)"
+                }
+            }
+        }
     }
 
     func revealLastExportInFinder() {

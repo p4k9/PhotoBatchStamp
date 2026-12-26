@@ -9,6 +9,8 @@ struct PreviewCanvasView: View {
     @State private var isDropTargeted = false
     @State private var keyDownMonitor: Any?
     @State private var keyUpMonitor: Any?
+    @State private var panDragStartOffset: CGSize?
+    @State private var pinchStartZoom: CGFloat?
 
     private var isDarkroom: Bool {
         viewModel.workspaceMode == .darkroom
@@ -101,19 +103,87 @@ struct PreviewCanvasView: View {
                             .padding(.top, 12)
                         }
                     } else {
-                        Image(nsImage: previewImage)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .shadow(
-                                color: .black.opacity(isDarkroom ? 0.62 : 0.34),
-                                radius: isDarkroom ? 22 : 16,
-                                x: 0,
-                                y: 8
-                            )
-                            .padding(.horizontal, 28)
-                            .padding(.top, 22)
-                            .padding(.bottom, 76)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        ZStack(alignment: .top) {
+                            Image(nsImage: previewImage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .shadow(
+                                    color: .black.opacity(isDarkroom ? 0.62 : 0.34),
+                                    radius: isDarkroom ? 22 : 16,
+                                    x: 0,
+                                    y: 8
+                                )
+                                .scaleEffect(viewModel.canvasZoom)
+                                .offset(viewModel.canvasPanOffset)
+                                .padding(.horizontal, 28)
+                                .padding(.top, 22)
+                                .padding(.bottom, 76)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture()
+                                        .onChanged { value in
+                                            guard viewModel.canvasZoom > 1.01 else { return }
+                                            if panDragStartOffset == nil {
+                                                panDragStartOffset = viewModel.canvasPanOffset
+                                            }
+                                            let base = panDragStartOffset ?? .zero
+                                            viewModel.canvasPanOffset = CGSize(
+                                                width: base.width + value.translation.width,
+                                                height: base.height + value.translation.height
+                                            )
+                                        }
+                                        .onEnded { _ in
+                                            panDragStartOffset = nil
+                                        }
+                                )
+                                .gesture(
+                                    MagnificationGesture()
+                                        .onChanged { scale in
+                                            if pinchStartZoom == nil {
+                                                pinchStartZoom = viewModel.canvasZoom
+                                            }
+                                            let base = pinchStartZoom ?? 1.0
+                                            viewModel.setCanvasZoom(base * scale)
+                                        }
+                                        .onEnded { _ in
+                                            pinchStartZoom = nil
+                                        }
+                                )
+                                .onTapGesture(count: 2) {
+                                    withAnimation(StudioTheme.fluidSpring) {
+                                        if viewModel.canvasZoom > 1.05 {
+                                            viewModel.resetCanvasZoom()
+                                        } else {
+                                            viewModel.setCanvasZoom(2.0)
+                                        }
+                                    }
+                                }
+                                .clipped()
+
+                            // Floating zoom indicator pill when zoomed in for localized inspection
+                            if viewModel.canvasZoom > 1.01 {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(StudioTheme.amberGlow)
+                                    Text("\(Int((viewModel.canvasZoom * 100).rounded()))%  •  Drag to pan  •  Double-click to Fit")
+                                        .font(.system(size: 11, weight: .medium))
+                                    Button("Fit") {
+                                        withAnimation(StudioTheme.quickSpring) {
+                                            viewModel.resetCanvasZoom()
+                                        }
+                                    }
+                                    .buttonStyle(.link)
+                                    .controlSize(.small)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(StudioTheme.studioCardDark.opacity(0.9), in: Capsule())
+                                .overlay(Capsule().stroke(StudioTheme.amberGlow.opacity(0.35), lineWidth: 1))
+                                .padding(.top, 12)
+                            }
+                        }
                     }
                 } else if viewModel.selectedItem != nil {
                     ProgressView("Rendering preview…")
@@ -236,12 +306,12 @@ struct PreviewCanvasView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
 
-                        if viewModel.preset.filmFilter != .none {
+                        if viewModel.activeFilmFilter != .none {
                             HStack(spacing: 4) {
                                 Circle()
-                                    .fill(viewModel.preset.filmFilter.swatchColors.0)
+                                    .fill(viewModel.activeFilmFilter.swatchColors.0)
                                     .frame(width: 6, height: 6)
-                                Text(viewModel.preset.filmFilter.displayName)
+                                Text(viewModel.activeFilmFilter.displayName)
                                     .font(.system(size: 10, weight: .semibold))
                                     .lineLimit(1)
                             }
@@ -291,18 +361,41 @@ struct PreviewCanvasView: View {
                 .controlSize(.small)
                 .tint(StudioTheme.amberGlow)
                 .fixedSize(horizontal: true, vertical: false)
-                .help("Preview Polaroid frame & stamp inside Darkroom")
+                .help("Preview border frame & stamp inside Darkroom")
             } else {
-                FluidSegmentedSwitch(
-                    options: [
-                        (StampPlacement.borderFrame, "Polaroid", nil),
-                        (StampPlacement.blurMatFrame, "Blur Mat", nil),
-                        (StampPlacement.burnedIn, "Burned-In", nil)
-                    ],
-                    selection: $viewModel.preset.placement,
-                    accent: StudioTheme.cyanPulse
-                )
+                Menu {
+                    Button("Polaroid Border") { viewModel.preset.placement = .borderFrame }
+                    Button("Blur Mat Frame") { viewModel.preset.placement = .blurMatFrame }
+                    Button("35mm Film Strip") { viewModel.preset.placement = .filmStripFrame }
+                    Button("Museum Double-Bevel Mat") { viewModel.preset.placement = .museumMatFrame }
+                    Divider()
+                    Button("Burned-In Optical") { viewModel.preset.placement = .burnedIn }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: placementIcon(for: viewModel.preset.placement))
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(placementShortName(for: viewModel.preset.placement))
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .opacity(0.75)
+                    }
+                    .foregroundStyle(Color.black.opacity(0.92))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5.5)
+                    .background(
+                        LinearGradient(
+                            colors: [StudioTheme.cyanPulse, StudioTheme.cyanPulse.opacity(0.84)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        in: Capsule()
+                    )
+                    .shadow(color: StudioTheme.cyanPulse.opacity(0.32), radius: 5, x: 0, y: 2)
+                }
+                .menuStyle(.borderlessButton)
                 .fixedSize(horizontal: true, vertical: false)
+                .help("Choose frame or burned-in stamp style")
             }
 
             // Beginner Tool Guide toggle
@@ -381,11 +474,41 @@ struct PreviewCanvasView: View {
                 DockActionButton(
                     icon: "wand.and.stars",
                     label: "Auto",
-                    isActive: viewModel.preset.tonalAdjustments.autoEnhance,
+                    isActive: viewModel.activeTonalAdjustments.autoEnhance,
                     accent: StudioTheme.fujiEmerald,
                     helpText: "One-click automatic tonal enhancement (⌥⌘E)"
                 ) {
                     viewModel.toggleAutoEnhance()
+                }
+            }
+
+            Divider().frame(height: 16).padding(.horizontal, 2)
+
+            // Localized Zoom Controls (Fit / 150% / 200% / 300% / 400%)
+            DockActionButton(
+                icon: "minus.magnifyingglass",
+                label: "",
+                isDisabled: viewModel.canvasZoom <= 1.01,
+                helpText: "Zoom out (⌘-)"
+            ) {
+                withAnimation(StudioTheme.quickSpring) {
+                    viewModel.zoomOutCanvas()
+                }
+            }
+
+            DockActionButton(
+                icon: viewModel.canvasZoom > 1.01 ? "viewfinder" : "plus.magnifyingglass",
+                label: viewModel.canvasZoom > 1.01 ? "\(Int((viewModel.canvasZoom * 100).rounded()))%" : "Zoom",
+                isActive: viewModel.canvasZoom > 1.01,
+                accent: StudioTheme.amberGlow,
+                helpText: "Zoom in to inspect localized clarity, sharpness, grain, and color (⌘+ / double-click photo)"
+            ) {
+                withAnimation(StudioTheme.quickSpring) {
+                    if viewModel.canvasZoom >= 3.9 {
+                        viewModel.resetCanvasZoom()
+                    } else {
+                        viewModel.zoomInCanvas()
+                    }
                 }
             }
 
@@ -455,6 +578,26 @@ struct PreviewCanvasView: View {
             parts.append("\(Int(size.width))×\(Int(size.height))")
         }
         return parts.joined(separator: "  •  ")
+    }
+
+    private func placementShortName(for placement: StampPlacement) -> String {
+        switch placement {
+        case .borderFrame: return "Polaroid"
+        case .blurMatFrame: return "Blur Mat"
+        case .filmStripFrame: return "35mm Strip"
+        case .museumMatFrame: return "Museum Mat"
+        case .burnedIn: return "Burned-In"
+        }
+    }
+
+    private func placementIcon(for placement: StampPlacement) -> String {
+        switch placement {
+        case .borderFrame: return "photo.artframe"
+        case .blurMatFrame: return "rectangle.inset.filled"
+        case .filmStripFrame: return "film"
+        case .museumMatFrame: return "square.on.square.dashed"
+        case .burnedIn: return "sparkles"
+        }
     }
 
     // MARK: - Crop Action Toolbar

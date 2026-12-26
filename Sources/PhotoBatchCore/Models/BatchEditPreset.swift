@@ -5,8 +5,12 @@ import Foundation
 public enum StampPlacement: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
     /// Polaroid-style frame with thin top/side margins and a thicker bottom chin holding the stamp.
     case borderFrame
-    /// Gallery frame with an outer white mat, softly blurred photo mat, crisp inner keyline, and optional bottom stamp.
+    /// Gallery frame with an optional uniform outer white mat, softly blurred photo mat, and crisp inner keyline.
     case blurMatFrame
+    /// Authentic 35mm celluloid film strip border with sprocket holes, frame counters, and amber edge markings.
+    case filmStripFrame
+    /// Layered museum archival mat with double-bevel accent border and soft recessed inner shadow.
+    case museumMatFrame
     /// Full-bleed image with the stamp optically burned into the bottom region.
     case burnedIn
 }
@@ -158,6 +162,12 @@ public struct TonalAdjustments: Codable, Equatable, Hashable, Sendable {
     /// Shadow split-tone strength (`0.0...1.0`, default `0.0`).
     public var splitToneShadowStrength: Double
 
+    // MARK: - Tone Curves & 6-Band HSL Selective Color
+    /// Independent Master (Luma), Red, Green, and Blue spline tone curves.
+    public var toneCurves: ToneCurveChannels
+    /// 6-band HSL selective color mixer (`Reds`, `Oranges`, `Yellows`, `Greens`, `Blues`, `Purples`).
+    public var hslMixer: HSLColorMixer
+
     // MARK: - Auto Enhance
     /// Applies CoreImage's automatic tonal/white-balance enhancement pass before manual adjustments.
     public var autoEnhance: Bool
@@ -184,6 +194,8 @@ public struct TonalAdjustments: Codable, Equatable, Hashable, Sendable {
         splitToneHighlightStrength: Double = 0.0,
         splitToneShadowHex: String = "#4A7C89",
         splitToneShadowStrength: Double = 0.0,
+        toneCurves: ToneCurveChannels = .linear,
+        hslMixer: HSLColorMixer = .neutral,
         autoEnhance: Bool = false
     ) {
         self.exposureEV = exposureEV
@@ -205,6 +217,8 @@ public struct TonalAdjustments: Codable, Equatable, Hashable, Sendable {
         self.splitToneHighlightStrength = splitToneHighlightStrength
         self.splitToneShadowHex = splitToneShadowHex
         self.splitToneShadowStrength = splitToneShadowStrength
+        self.toneCurves = toneCurves
+        self.hslMixer = hslMixer
         self.autoEnhance = autoEnhance
     }
 
@@ -214,6 +228,7 @@ public struct TonalAdjustments: Codable, Equatable, Hashable, Sendable {
         case clarity, sharpness, halation, vignette
         case splitToneHighlightHex, splitToneHighlightStrength
         case splitToneShadowHex, splitToneShadowStrength
+        case toneCurves, hslMixer
         case autoEnhance
     }
 
@@ -238,10 +253,12 @@ public struct TonalAdjustments: Codable, Equatable, Hashable, Sendable {
         self.splitToneHighlightStrength = try c.decodeIfPresent(Double.self, forKey: .splitToneHighlightStrength) ?? 0.0
         self.splitToneShadowHex = try c.decodeIfPresent(String.self, forKey: .splitToneShadowHex) ?? "#4A7C89"
         self.splitToneShadowStrength = try c.decodeIfPresent(Double.self, forKey: .splitToneShadowStrength) ?? 0.0
+        self.toneCurves = try c.decodeIfPresent(ToneCurveChannels.self, forKey: .toneCurves) ?? .linear
+        self.hslMixer = try c.decodeIfPresent(HSLColorMixer.self, forKey: .hslMixer) ?? .neutral
         self.autoEnhance = try c.decodeIfPresent(Bool.self, forKey: .autoEnhance) ?? false
     }
 
-    /// True when all darkroom tonal, detail, split-tone, and auto-enhance controls are at their neutral defaults.
+    /// True when all darkroom tonal, detail, split-tone, curve, HSL, and auto-enhance controls are at their neutral defaults.
     public var isIdentity: Bool {
         abs(exposureEV) < 1e-6
             && abs(brightness) < 1e-6
@@ -260,6 +277,8 @@ public struct TonalAdjustments: Codable, Equatable, Hashable, Sendable {
             && abs(vignette) < 1e-6
             && abs(splitToneHighlightStrength) < 1e-6
             && abs(splitToneShadowStrength) < 1e-6
+            && toneCurves.isIdentity
+            && hslMixer.isIdentity
             && !autoEnhance
     }
 }
@@ -395,6 +414,10 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
     public var filmFilterIntensity: Double
     /// Optional explicit film grain amount (`0.0...1.0`). When `nil`, uses the selected film stock's natural default.
     public var filmGrainAmount: Double?
+    /// Procedural film light leaks and subtle analog dust & hair scratches overlay.
+    public var analogOverlays: AnalogOverlayOptions
+    /// Retro 90s point-and-shoot glowing 7-segment LED quartz date burned into the bottom-right photo corner.
+    public var quartzDate: QuartzDateOptions
 
     // MARK: - Typography & EXIF Styling
     /// PostScript or family font name (falls back safely to system font when unavailable).
@@ -429,12 +452,16 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
     public var customDateOverride: Date?
     /// Display format used when `showCaptureDate` is enabled.
     public var dateFormatStyle: StampDateFormat
-    /// Placement strategy: Polaroid `.borderFrame`, gallery `.blurMatFrame`, or full-bleed `.burnedIn`.
+    /// Placement strategy: Polaroid `.borderFrame`, `.blurMatFrame`, 35mm `.filmStripFrame`, `.museumMatFrame`, or full-bleed `.burnedIn`.
     public var placement: StampPlacement
     /// Options applied when `placement == .borderFrame`.
     public var borderFrame: BorderFrameOptions
     /// Options applied when `placement == .blurMatFrame`.
     public var blurMatFrame: BlurMatFrameOptions
+    /// Options applied when `placement == .filmStripFrame`.
+    public var filmStripFrame: FilmStripFrameOptions
+    /// Options applied when `placement == .museumMatFrame`.
+    public var museumMatFrame: MuseumMatFrameOptions
     /// Options applied when `placement == .burnedIn`.
     public var burnedIn: BurnedInOptions
 
@@ -445,6 +472,8 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         filmFilter: FilmStyleFilter = .none,
         filmFilterIntensity: Double = 1.0,
         filmGrainAmount: Double? = nil,
+        analogOverlays: AnalogOverlayOptions = .none,
+        quartzDate: QuartzDateOptions = .disabled,
         fontName: String = "Menlo-Regular",
         fontSizeRatio: CGFloat = 0.030,
         exifItemSpacing: CGFloat = 1.8,
@@ -463,6 +492,8 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         placement: StampPlacement = .borderFrame,
         borderFrame: BorderFrameOptions = BorderFrameOptions(),
         blurMatFrame: BlurMatFrameOptions = BlurMatFrameOptions(),
+        filmStripFrame: FilmStripFrameOptions = FilmStripFrameOptions(),
+        museumMatFrame: MuseumMatFrameOptions = MuseumMatFrameOptions(),
         burnedIn: BurnedInOptions = BurnedInOptions()
     ) {
         self.rotation = rotation
@@ -471,6 +502,8 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         self.filmFilter = filmFilter
         self.filmFilterIntensity = filmFilterIntensity
         self.filmGrainAmount = filmGrainAmount
+        self.analogOverlays = analogOverlays
+        self.quartzDate = quartzDate
         self.fontName = fontName
         self.fontSizeRatio = fontSizeRatio
         self.exifItemSpacing = exifItemSpacing
@@ -489,16 +522,19 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         self.placement = placement
         self.borderFrame = borderFrame
         self.blurMatFrame = blurMatFrame
+        self.filmStripFrame = filmStripFrame
+        self.museumMatFrame = museumMatFrame
         self.burnedIn = burnedIn
     }
 
     private enum CodingKeys: String, CodingKey {
         case rotation, crop, tonalAdjustments, filmFilter, filmFilterIntensity, filmGrainAmount
+        case analogOverlays, quartzDate
         case fontName, fontSizeRatio, exifItemSpacing, lowercaseISO, showShutterUnit
         case showCameraModel, showFocalLength, showLensModel, textColorHex
         case showDataStamp, stampAlignment
         case captionText, showCaptureDate, customDateOverride, dateFormatStyle
-        case placement, borderFrame, blurMatFrame, burnedIn
+        case placement, borderFrame, blurMatFrame, filmStripFrame, museumMatFrame, burnedIn
     }
 
     public init(from decoder: Decoder) throws {
@@ -509,6 +545,8 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         self.filmFilter = try c.decodeIfPresent(FilmStyleFilter.self, forKey: .filmFilter) ?? .none
         self.filmFilterIntensity = try c.decodeIfPresent(Double.self, forKey: .filmFilterIntensity) ?? 1.0
         self.filmGrainAmount = try c.decodeIfPresent(Double.self, forKey: .filmGrainAmount)
+        self.analogOverlays = try c.decodeIfPresent(AnalogOverlayOptions.self, forKey: .analogOverlays) ?? .none
+        self.quartzDate = try c.decodeIfPresent(QuartzDateOptions.self, forKey: .quartzDate) ?? .disabled
         self.fontName = try c.decodeIfPresent(String.self, forKey: .fontName) ?? "Menlo-Regular"
         self.fontSizeRatio = try c.decodeIfPresent(CGFloat.self, forKey: .fontSizeRatio) ?? 0.030
         self.exifItemSpacing = try c.decodeIfPresent(CGFloat.self, forKey: .exifItemSpacing) ?? 1.8
@@ -527,6 +565,8 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
         self.placement = try c.decodeIfPresent(StampPlacement.self, forKey: .placement) ?? .borderFrame
         self.borderFrame = try c.decodeIfPresent(BorderFrameOptions.self, forKey: .borderFrame) ?? BorderFrameOptions()
         self.blurMatFrame = try c.decodeIfPresent(BlurMatFrameOptions.self, forKey: .blurMatFrame) ?? BlurMatFrameOptions()
+        self.filmStripFrame = try c.decodeIfPresent(FilmStripFrameOptions.self, forKey: .filmStripFrame) ?? FilmStripFrameOptions()
+        self.museumMatFrame = try c.decodeIfPresent(MuseumMatFrameOptions.self, forKey: .museumMatFrame) ?? MuseumMatFrameOptions()
         self.burnedIn = try c.decodeIfPresent(BurnedInOptions.self, forKey: .burnedIn) ?? BurnedInOptions()
     }
 
@@ -588,6 +628,34 @@ public struct BatchEditPreset: Codable, Equatable, Hashable, Sendable {
             keylineColorHex: "#E6E3DC"
         ),
         burnedIn: BurnedInOptions()
+    )
+
+    /// 35mm Film Strip preset with authentic celluloid sprocket rails and amber film edge markings.
+    public static let filmStrip35mm = BatchEditPreset(
+        fontName: "Menlo-Regular",
+        fontSizeRatio: 0.024,
+        exifItemSpacing: 1.6,
+        lowercaseISO: false,
+        showShutterUnit: false,
+        textColorHex: "#F2A83B",
+        showDataStamp: false,
+        stampAlignment: .center,
+        placement: .filmStripFrame,
+        filmStripFrame: FilmStripFrameOptions()
+    )
+
+    /// Archival Museum Double-Bevel Mat preset with generous rag white mat and subtle recessed shadow.
+    public static let museumArchival = BatchEditPreset(
+        fontName: "Menlo-Regular",
+        fontSizeRatio: 0.025,
+        exifItemSpacing: 1.8,
+        lowercaseISO: false,
+        showShutterUnit: false,
+        textColorHex: "#2B2926",
+        showDataStamp: true,
+        stampAlignment: .center,
+        placement: .museumMatFrame,
+        museumMatFrame: MuseumMatFrameOptions()
     )
 
     /// Full-bleed optical burned-in preset with Menlo-Regular, uppercase ISO, automatic luminance-aware blend mode, and subtle glow.

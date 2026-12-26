@@ -124,6 +124,12 @@ struct PhotoBatchStampApp: App {
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(viewModel.itemsToExport.isEmpty || viewModel.isExporting)
+
+                Button("Export Contact Sheet…") {
+                    viewModel.presentExportContactSheetPanelAndRun()
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift, .option])
+                .disabled(viewModel.itemsToExport.isEmpty || viewModel.isExporting)
             }
 
             CommandMenu("Photo") {
@@ -183,6 +189,26 @@ struct PhotoBatchStampApp: App {
                 }
                 .keyboardShortcut("\\", modifiers: [])
                 .disabled(viewModel.selectedItem == nil)
+
+                Divider()
+
+                Button("Zoom In") {
+                    viewModel.zoomInCanvas()
+                }
+                .keyboardShortcut("=", modifiers: [.command])
+                .disabled(viewModel.selectedItem == nil)
+
+                Button("Zoom Out") {
+                    viewModel.zoomOutCanvas()
+                }
+                .keyboardShortcut("-", modifiers: [.command])
+                .disabled(viewModel.selectedItem == nil || viewModel.canvasZoom <= 1.01)
+
+                Button("Zoom to Fit") {
+                    viewModel.resetCanvasZoom()
+                }
+                .keyboardShortcut("0", modifiers: [.command, .option])
+                .disabled(viewModel.selectedItem == nil || viewModel.canvasZoom <= 1.01)
 
                 Divider()
 

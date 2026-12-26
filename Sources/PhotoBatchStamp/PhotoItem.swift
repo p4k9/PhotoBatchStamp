@@ -15,6 +15,19 @@ enum WorkspaceMode: String, CaseIterable, Equatable, Hashable {
     }
 }
 
+/// Controls whether Darkroom adjustments modify the shared batch preset or only the currently selected photo.
+enum DarkroomEditScope: String, CaseIterable, Equatable, Hashable {
+    case batch
+    case singlePhoto
+
+    var displayName: String {
+        switch self {
+        case .batch: return "All Photos"
+        case .singlePhoto: return "This Photo"
+        }
+    }
+}
+
 /// One-click beginner-friendly refinement recipes that configure Darkroom sliders cleanly (fully undoable).
 enum QuickRefineLook: String, CaseIterable, Identifiable {
     case balancedAuto
@@ -75,6 +88,7 @@ struct PerPhotoEdits: Equatable {
     var caption: String
     var crop: NormalizedCropRect?
     var dateOverride: Date?
+    var darkroomOverride: PerPhotoDarkroomOverride?
 }
 
 struct PhotoItem: Identifiable, Equatable {
@@ -88,6 +102,7 @@ struct PhotoItem: Identifiable, Equatable {
     var perPhotoCaption: String
     var perPhotoCrop: NormalizedCropRect?
     var perPhotoDateOverride: Date?
+    var perPhotoDarkroom: PerPhotoDarkroomOverride?
     var isPicked: Bool
     var rating: Int
 
@@ -101,6 +116,7 @@ struct PhotoItem: Identifiable, Equatable {
         perPhotoCaption: String = "",
         perPhotoCrop: NormalizedCropRect? = nil,
         perPhotoDateOverride: Date? = nil,
+        perPhotoDarkroom: PerPhotoDarkroomOverride? = nil,
         isPicked: Bool = false,
         rating: Int = 0
     ) {
@@ -114,6 +130,7 @@ struct PhotoItem: Identifiable, Equatable {
         self.perPhotoCaption = perPhotoCaption
         self.perPhotoCrop = perPhotoCrop
         self.perPhotoDateOverride = perPhotoDateOverride
+        self.perPhotoDarkroom = perPhotoDarkroom
         self.isPicked = isPicked
         self.rating = max(0, min(5, rating))
     }
@@ -124,7 +141,8 @@ struct PhotoItem: Identifiable, Equatable {
                 quarterTurns: perPhotoQuarterTurns,
                 caption: perPhotoCaption,
                 crop: perPhotoCrop,
-                dateOverride: perPhotoDateOverride
+                dateOverride: perPhotoDateOverride,
+                darkroomOverride: perPhotoDarkroom
             )
         }
         set {
@@ -132,6 +150,7 @@ struct PhotoItem: Identifiable, Equatable {
             perPhotoCaption = newValue.caption
             perPhotoCrop = newValue.crop
             perPhotoDateOverride = newValue.dateOverride
+            perPhotoDarkroom = newValue.darkroomOverride
         }
     }
 
@@ -144,6 +163,7 @@ struct PhotoItem: Identifiable, Equatable {
             && lhs.perPhotoCaption == rhs.perPhotoCaption
             && lhs.perPhotoCrop == rhs.perPhotoCrop
             && lhs.perPhotoDateOverride == rhs.perPhotoDateOverride
+            && lhs.perPhotoDarkroom == rhs.perPhotoDarkroom
             && lhs.isPicked == rhs.isPicked
             && lhs.rating == rhs.rating
     }
